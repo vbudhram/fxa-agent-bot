@@ -65,6 +65,7 @@ export const profileInfo = async (profile) => JSON.parse(await run(['--pipeline'
 // Every team with its repos, for the !stack picker.
 export const profileList = async () => JSON.parse(await run(['profile', 'list'], { timeout: 60_000 }));
 // The newest session that made or worked on a PR: {key, state, profile, thread, owner, live}, or null.
+export const runPr = async (url) => (await run(['session', 'run-pr', url], { timeout: 60_000 })).trim() || null;
 export const findPr = async (url) => JSON.parse((await run(['session', 'find-pr', url], { timeout: 30_000 })).trim() || 'null');
 
 // A quick, read-only answer: {id, answer, upgrade, secs, cost_usd, turns, error}.

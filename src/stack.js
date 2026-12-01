@@ -35,6 +35,16 @@ export function parseStack(text) {
   return m ? { sub: 'checkout', url: url.replace(/\/$/, ''), slug: m[1] } : { sub: 'checkout', error: 'Give me a GitHub PR link: `!team checkout https://github.com/<owner>/<repo>/pull/<n>`.' };
 }
 
+// The one PR, or Actions run, a tag links to, for a start on that PR's branch; null for none or several.
+const LINKS = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull\/(\d+)|actions\/runs\/(\d+))[^\s|>]*/g;
+export function linkedWork(text) {
+  const all = [...String(text ?? '').matchAll(LINKS)];
+  const keys = new Set(all.map((m) => `${m[1]}#${m[2] ?? `run${m[3]}`}`));
+  if (keys.size !== 1) return null;
+  const [, slug, pr, run] = all[0];
+  return pr ? { url: `https://github.com/${slug}/pull/${pr}`, slug } : { run: `https://github.com/${slug}/actions/runs/${run}`, slug };
+}
+
 // The !stack commands, and the teams this person may pick.
 export function stackHelp(teams) {
   return ['`!team`: pick a team and its repos for this thread. Your next tag starts the session with them. (`!stack` works too.)',

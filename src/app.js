@@ -17,7 +17,7 @@ import { resolveProfile, mayStart, isAdmin, mayOpenPr } from './profile.js';
 import { teamChannels, reviewRounds } from './teams.js';
 import { ROUTINES_ENV, TICK_MS, NO_CHANNEL, inFlightGuard, muted, mutedReply, pollChannels, pollUsers } from './routines.js';
 import { ingest } from './db.js';
-import { parseStack, teamAlias, stackHelp, teamsFor, pickerRefusal, stackTeamCard, stackRepoCard, stackRepos, valueRepo, prView, prPatch, followTargets, carryPrs,
+import { parseStack, linkedWork, teamAlias, stackHelp, teamsFor, pickerRefusal, stackTeamCard, stackRepoCard, stackRepos, valueRepo, prView, prPatch, followTargets, carryPrs,
   shipRepos, afterShip, shipAsk, asksForPr, treeFor, namedRepos, PR_FIELDS, prCardFor, targetSwitch, otherOpen, targetsText } from './stack.js';
 import { asksForJira, JIRA_YES, draftCard, filedCard, changedCard, editModal, readEdit, filedSteer, hostWriteOf, hostCard, hostDone, hostFail } from './jira-draft.js';
 import { codeAllowed, codeRefusal, START_PRIVATE, sessionTeam, parseGates, gateAllows, loadMembers, maySteer, mayTap, mayConfirm, SHIP_ACTIONS, PR_ACTIONS, askedShip, askerPatch, shipHeld } from './access.js';
@@ -268,6 +268,9 @@ async function onMention({ event, body, client }) {
       text: `This is <@${cur.owner}>'s session. Only they can continue it here.` }).catch(() => {});
     return;
   }
+  // A new start that links one PR, or a run of one PR's branch, works on that PR's branch for its owner or a team admin.
+  const work = !resume_from && choice?.user !== event.user && linkedWork(prompt);
+  if (work && await autoCheckout(work, prompt, event, client, cur)) return;
   // Only a tag that starts or resumes may ask for a ticket: a refused one must not file the next draft.
   noteJiraAsk(event.channel, thread_ts, event.user, prompt);
   seen(event.channel, event.ts);
@@ -1173,6 +1176,30 @@ async function checkout(s, p, text, m, client, note, teams) {
     profile: team.profile, repos, checkout: p.url, runtime: 'claude' });
   await say({ channel: m.channel, thread_ts: m.thread_ts }, `Continuing ${p.url} here, on its own branch. If someone else made it, I push to it only after they comment \`push ok\` on the PR.`);
   await begin(key, client);
+}
+
+// A tag's linked PR: true when checkout() took the tag, false to start as usual (no team repo, no PR, or the gate refused).
+async function autoCheckout(w, text, event, client, cur) {
+  const m = { channel: event.channel, user: event.user, ts: event.ts, thread_ts: event.thread_ts || event.ts }, at = `${m.channel}:${m.thread_ts}`;
+  if (checkingOut.has(at)) return true;
+  checkingOut.set(at, m.user);
+  try {
+    const teams = teamsFor(await ctl.profileList().catch((e) => { console.error('profile list', e.message); return []; }), m.user);
+    const has = (t) => (t.repos ?? []).some((r) => r.role === 'work' && r.slug.toLowerCase() === w.slug.toLowerCase());
+    if (!teams.some(has)) return false;
+    const url = w.url ?? await ctl.runPr(w.run).catch((e) => { console.error('run-pr', e.message); return null; });
+    if (!url) return false;
+    const found = await ctl.findPr(url).catch((e) => { console.error('find-pr', e.message); return null; });
+    const old = found && sessions.all().find((x) => x.key === found.key);
+    const ok = found ? found.owner === m.user || adminOf(old, m.user) : teams.some((t) => has(t) && isAdmin(t.profile, m.user));
+    const note = (t) => client.chat.postEphemeral({ channel: m.channel, thread_ts: m.thread_ts, user: m.user, text: t }).catch(() => {});
+    if (!ok) {
+      if (!found) await note(`I start on the default branch. To work on ${url} and its branch instead, send \`@fxa-agent !team checkout ${url}\`.`);
+      return false;
+    }
+    await checkout(cur, { url, slug: w.slug }, `!stack checkout ${url} ${text}`, m, client, note, teams);
+    return true;
+  } finally { checkingOut.delete(at); }
 }
 
 // treeArg: the repo a stack command names ("!pr pyfxa", "!pr mozilla/PyFxA", "!pr docs" for an alias).

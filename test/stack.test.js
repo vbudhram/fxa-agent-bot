@@ -220,3 +220,12 @@ test('targetSwitch: the old PR parks, the new one is current, and a switch back 
   assert.equal(s2.targets.length, 2);
   assert.equal(otherOpen({ ...s2, targets: s2.targets.map((t) => ({ ...t, state: 'open' })) }).length, 1);
 });
+
+test('linkedWork: one PR or run link, in any Slack form; none or two is null', async () => {
+  const { linkedWork } = await import('../src/stack.js');
+  assert.deepEqual(linkedWork('fix <https://github.com/o/r/pull/12/files|#12>'), { url: 'https://github.com/o/r/pull/12', slug: 'o/r' });
+  assert.deepEqual(linkedWork('failed <https://github.com/o/r/actions/runs/46/job/14>'), { run: 'https://github.com/o/r/actions/runs/46', slug: 'o/r' });
+  assert.deepEqual(linkedWork('https://github.com/o/r/pull/12 and again https://github.com/o/r/pull/12'), { url: 'https://github.com/o/r/pull/12', slug: 'o/r' }, 'the same PR twice is one');
+  assert.equal(linkedWork('compare https://github.com/o/r/pull/12 with https://github.com/o/r/pull/13'), null);
+  assert.equal(linkedWork('fix the blur'), null);
+});
