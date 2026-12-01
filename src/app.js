@@ -270,7 +270,9 @@ async function onMention({ event, body, client }) {
   }
   // A new start that links one PR, or a run of one PR's branch, works on that PR's branch for its owner or a team admin.
   const work = !resume_from && choice?.user !== event.user && linkedWork(prompt);
-  if (work && await autoCheckout(work, prompt, event, client, cur)) return;
+  const took = work && await autoCheckout(work, prompt, event, client, cur);
+  if (took === true) return;
+  if (took) prompt += took;
   // Only a tag that starts or resumes may ask for a ticket: a refused one must not file the next draft.
   noteJiraAsk(event.channel, thread_ts, event.user, prompt);
   seen(event.channel, event.ts);
@@ -1147,6 +1149,7 @@ async function checkout(s, p, text, m, client, note, teams) {
   const found = await ctl.findPr(p.url).catch((e) => { console.error('find-pr', e.message); return null; });
   // An admin's checkout in someone else's thread keeps that owner; an admin's move keeps the PR's owner.
   const cur = s && fresh(s.key), keep = cur && boss(cur, m.user) ? cur.owner : undefined;
+  if (found?.pipeline) { await note(pipelineNote(p.url, found)); return; }
   if (found) {
     if (found.live) { await note(`That PR's session is still running in another thread. Stop it there first, then try again.`); return; }
     const old = sessions.all().find((x) => x.key === found.key);
@@ -1178,7 +1181,9 @@ async function checkout(s, p, text, m, client, note, teams) {
   await begin(key, client);
 }
 
-// A tag's linked PR: true when checkout() took the tag, false to start as usual (no team repo, no PR, or the gate refused).
+// The note for a PR a team's pipeline runs: a second session on its branch would be a second writer.
+const pipelineNote = (url, f) => `${url} is the PR of ${f.pipeline}, which the ${f.team} pipeline runs. The pipeline fixes its CI and answers its review comments, so I do not work on its branch. To change it, comment on the PR or on ${f.pipeline}.`;
+// A tag's linked PR: true when checkout() took the tag; a note for the prompt (a pipeline's PR); else false to start as usual.
 async function autoCheckout(w, text, event, client, cur) {
   const m = { channel: event.channel, user: event.user, ts: event.ts, thread_ts: event.thread_ts || event.ts }, at = `${m.channel}:${m.thread_ts}`;
   if (checkingOut.has(at)) return true;
@@ -1190,9 +1195,10 @@ async function autoCheckout(w, text, event, client, cur) {
     const url = w.url ?? await ctl.runPr(w.run).catch((e) => { console.error('run-pr', e.message); return null; });
     if (!url) return false;
     const found = await ctl.findPr(url).catch((e) => { console.error('find-pr', e.message); return null; });
+    const note = (t) => client.chat.postEphemeral({ channel: m.channel, thread_ts: m.thread_ts, user: m.user, text: t }).catch(() => {});
+    if (found?.pipeline) { await note(pipelineNote(url, found)); return `\n\n(Host note: ${pipelineNote(url, found)} Do not offer to fix the PR here.)`; }
     const old = found && sessions.all().find((x) => x.key === found.key);
     const ok = found ? found.owner === m.user || adminOf(old, m.user) : teams.some((t) => has(t) && isAdmin(t.profile, m.user));
-    const note = (t) => client.chat.postEphemeral({ channel: m.channel, thread_ts: m.thread_ts, user: m.user, text: t }).catch(() => {});
     if (!ok) {
       if (!found) await note(`I start on the default branch. To work on ${url} and its branch instead, send \`@fxa-agent !team checkout ${url}\`.`);
       return false;
