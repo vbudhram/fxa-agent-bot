@@ -963,12 +963,17 @@ const triageCard = (text, title, foot) => {
     quiet.map((q) => q.replace('\n', ' · ')).join('\n')].filter(Boolean).join('\n\n') };
 };
 export const routineFoot = (ms, next) => `Ran ${Math.max(1, Math.round(ms / 60_000))} min${next ? ` · Next run ${dateToken(next)}` : ''}`;
+// chat.update refuses a long text (msg_too_long) even beside blocks, below 4000 characters once it has links or
+// non-ASCII text. With blocks, the text is only the notification: its first line, short.
+const notice = (t) => { const l = t.split('\n').find((x) => x.trim()) ?? ''; return l.length <= 300 ? l : `${l.slice(0, 299)}…`; };
 export const routineReportPlan = (r, text, foot) => {
-  const rep = routineReport(text), message = r.report_as === 'message' && rep.text.length <= ROUTINE_MESSAGE_AT;
-  const card = message && triageCard(rep.text, r.name, foot);
-  if (card) return { ...rep, ...card, message, snippet: false };
-  const t = message ? shortLinks(rep.text) : rep.text;
-  return { ...rep, text: t, message, snippet: !message && rep.snippet, blocks: message ? reportBlocks(t, foot) : undefined };
+  const rep = routineReport(text), want = r.report_as === 'message' && rep.text.length <= ROUTINE_MESSAGE_AT;
+  const card = want && triageCard(rep.text, r.name, foot);
+  if (card) return { ...rep, ...card, text: card.text.length <= ROUTINE_SNIPPET_AT ? card.text : notice(card.text), message: true, snippet: false };
+  const t = want ? shortLinks(rep.text) : rep.text, blocks = want ? reportBlocks(t, foot) : undefined;
+  // Without blocks the text is the message, so it must be short enough for chat.update.
+  const message = want && (!!blocks || t.length <= ROUTINE_SNIPPET_AT);
+  return { ...rep, text: message && blocks && t.length > ROUTINE_SNIPPET_AT ? notice(t) : t, message, snippet: !message && rep.snippet, blocks: message ? blocks : undefined };
 };
 // The Slack client's rate_limited event gives { url, body }; the method is the URL's last part.
 export const rateLimitLine = (sec, info) => `slack rate limited: ${info?.method || String(info?.url ?? '').split('/').pop() || 'a call'} waits ${sec}s`;

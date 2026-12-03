@@ -123,8 +123,15 @@ test('a routine with no channel has its Slack calls muted (D32)', async () => {
 });
 
 test('report_as message: the report is the start message up to its limit, else it goes to the thread as before', () => {
-  const daily = 'FxA triage report\n' + 'x'.repeat(4000);
+  const daily = 'FxA triage report\n\n' + 'x'.repeat(2900);
   assert.deepEqual([routineReportPlan({ report_as: 'message' }, daily).message, routineReportPlan({ report_as: 'message' }, daily).snippet], [true, false]);
+  // chat.update refuses a long text even beside blocks: a long report posts in blocks with its first line as the text,
+  // and one that has no blocks (a paragraph over 3000) goes to the thread as a snippet.
+  const paras = '*Candidates*\n\n' + Array.from({ length: 6 }, (_, i) => `${i} ${'z'.repeat(1100)}`).join('\n\n');
+  const p = routineReportPlan({ report_as: 'message' }, paras, 'Ran 9 min');
+  assert.deepEqual([p.message, p.snippet, p.text, p.blocks.length], [true, false, '*Candidates*', 8]);
+  const one = routineReportPlan({ report_as: 'message' }, 'w'.repeat(3001));
+  assert.deepEqual([one.message, one.snippet, one.blocks, one.text.length], [false, true, undefined, 3001]);
   assert.deepEqual([routineReportPlan({}, daily).message, routineReportPlan({}, daily).snippet], [false, true]);
   assert.deepEqual([routineReportPlan({ report_as: 'thread' }, 'short').message, routineReportPlan({ report_as: 'thread' }, 'short').snippet], [false, false]);
   const long = routineReportPlan({ report_as: 'message' }, 'y'.repeat(ROUTINE_MESSAGE_AT + 1));
