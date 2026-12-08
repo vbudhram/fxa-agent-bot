@@ -3255,6 +3255,8 @@ async function routineEvent(key, ev) {
   if (r.finishing) return;
   if (ev.type === 'question') return endRoutine(key, { state: 'report', report: ev.text || ev.questions?.map((q) => q.q).join('\n') || '' });
   if (ev.type !== 'turn_end' || !['ready', 'needs-input'].includes(ev.status)) return;
+  // A background subagent still runs: the agent goes on when it reports, and that turn's end has the report.
+  if (ev.bg > 0) return;
   const changed = ev.trees?.length ? ev.trees.filter((t) => t.changes > 0) : ev.changes > 0 ? [{}] : [];
   // report and tickets open no PR: ctl files the tickets from the report.
   const shipping = r.mode !== 'report' && r.mode !== 'tickets';
