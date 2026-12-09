@@ -2238,6 +2238,8 @@ function explain(e, key) {
   if (/is (paused|stopped); reply in the thread to resume it/.test(err)) return 'This session is paused. Reply here to pick it up, then try that again.';
   if (/nothing to push: no files changed/.test(err)) return 'There is nothing to push or open a PR for: I have not changed any files in this session.';
   if (/no Claude session id/.test(err)) return "I'm still starting up. Send that again in a minute.";
+  // A network failure between the new sandbox and GitHub: a new try usually works.
+  if (/could not fetch \S+ from GitHub: the network did not answer/.test(err)) return 'GitHub did not answer the new sandbox, so it did not start. Nothing is lost: tag me again in a minute.';
   if (e.wrap && line) return `${line}. The work is kept: tap ${e.wrap} again when it is ready.`;
   if (/ETIMEDOUT|timed out|SIGTERM/.test(err)) return 'The sandbox did not answer in time. Try again, or `!restart` to start fresh.';
   return `Something went wrong${line ? `: ${line}` : ''}. Try again, or \`!restart\` to start fresh.`;
