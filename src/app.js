@@ -1203,6 +1203,8 @@ async function autoCheckout(w, text, event, client, cur) {
       if (!found) await note(`I start on the default branch. To work on ${url} and its branch instead, send \`@fxa-agent !team checkout ${url}\`.`);
       return false;
     }
+    // A checkout of a fork's PR is refused, and the refusal lost the request: start as usual, and tell the agent why.
+    if (!found && await ctl.prFork(url).catch(() => false)) return `\n\n(Host note: ${url} is from a fork, so this session starts on the default branch and cannot push to that PR. Read the PR with the GitHub tools.)`;
     await checkout(cur, { url, slug: w.slug }, `!stack checkout ${url} ${text}`, m, client, note, teams);
     return true;
   } finally { checkingOut.delete(at); }

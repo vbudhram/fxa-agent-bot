@@ -67,6 +67,7 @@ export const profileList = async () => JSON.parse(await run(['profile', 'list'],
 // The newest session that made or worked on a PR: {key, state, profile, thread, owner, live}, or null.
 export const runPr = async (url) => (await run(['session', 'run-pr', url], { timeout: 60_000 })).trim() || null;
 export const findPr = async (url) => JSON.parse((await run(['session', 'find-pr', url], { timeout: 30_000 })).trim() || 'null');
+export const prFork = async (url) => (await run(['session', 'pr-fork', url], { timeout: 30_000 })).trim() === 'true';
 
 // A quick, read-only answer: {id, answer, upgrade, secs, cost_usd, turns, error}.
 // Rejects when the answer runner is busy (exit 3) or down; the caller starts a session then.
