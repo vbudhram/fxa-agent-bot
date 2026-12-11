@@ -19,6 +19,8 @@ test('an active record lets its users start it, and nobody else', () => {
   write({ rusty: rusty() });
   assert.equal(mayStart('rusty', 'U0RUSTY1', env), true);
   assert.equal(mayStart('rusty', 'U0OTHER1', env), false);
+  write({ rusty: rusty({ admins: ['U0ADMIN1'] }) });
+  assert.equal(mayStart('rusty', 'U0ADMIN1', env), true, 'a team admin can start the team');
 });
 
 test('an open record lets anyone start it; a draft or disabled one lets nobody', () => {
@@ -28,6 +30,14 @@ test('an open record lets anyone start it; a draft or disabled one lets nobody',
   assert.equal(mayStart('rusty', 'U0RUSTY1', env), false);
   write({ rusty: rusty({ status: 'draft', access: { open: true } }) });
   assert.equal(mayStart('rusty', 'U0OTHER1', env), false);
+});
+
+test('on the dev bot, only a team admin can start a draft', () => {
+  write({ rusty: rusty({ status: 'draft', admins: ['U0ADMIN1'] }) });
+  const dev = { ...env, ROUTINES_ENV: 'dev' };
+  assert.equal(mayStart('rusty', 'U0ADMIN1', dev), true);
+  assert.equal(mayStart('rusty', 'U0RUSTY1', dev), false, 'a user of the team is not enough');
+  assert.equal(mayStart('rusty', 'U0ADMIN1', env), false, 'the live bot keeps a draft shut');
 });
 
 test('a record decides alone: an old PROFILE_OPEN or PROFILE_USERS entry does not reopen it', () => {

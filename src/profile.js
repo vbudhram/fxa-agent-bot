@@ -52,7 +52,9 @@ export function mayOpenPr(profile, user, env = process.env) {
 export function mayStart(profile, user, env = process.env) {
   if (profile === 'fxa') return true;
   const t = teamIndex(env)[profile];
-  if (t) return t.status === 'active' && (t.open || t.users.includes(user));
+  // On the dev bot, a team admin can try a draft before it goes live.
+  if (t?.status === 'draft' && env.ROUTINES_ENV === 'dev') return t.admins.includes(user);
+  if (t) return t.status === 'active' && (t.open || t.users.includes(user) || t.admins.includes(user));
   if ((env.PROFILE_OPEN || '').split(',').map((x) => x.trim()).includes(profile)) return true;
   return (pairs(env.PROFILE_USERS).get(profile) || '').split('+').includes(user);
 }
