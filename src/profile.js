@@ -19,13 +19,13 @@ export function resolveProfile({ text, channel, user, env = process.env }) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(profile)) return { error: `"${flag[1]}" is not a team name.` };
     text = text.trim().slice(flag[0].length).trim();
   } else {
-    // A record's prefix or channel wins; an env entry applies only where no record claims it.
-    const recJira = new Map(), recChannels = new Map();
-    for (const [name, t] of Object.entries(teamIndex(env))) {
-      for (const p of t.prefixes) if (!recJira.has(p)) recJira.set(p, name);
-      for (const c of t.channels) if (!recChannels.has(c)) recChannels.set(c, name);
-    }
-    const jira = new Map([...pairs(env.PROFILE_JIRA), ...recJira]), channels = new Map([...pairs(env.PROFILE_CHANNELS), ...recChannels]);
+    // An active record's prefix or channel wins over an env entry; a record that is not active only fills a gap.
+    const jira = pairs(env.PROFILE_JIRA), channels = pairs(env.PROFILE_CHANNELS), teams = Object.entries(teamIndex(env));
+    const add = (live) => { const seenJ = new Set(), seenC = new Set();
+      for (const [name, t] of teams) { if ((t.status === 'active') !== live) continue;
+        for (const p of t.prefixes) if (live ? !seenJ.has(p) : !jira.has(p)) { jira.set(p, name); seenJ.add(p); }
+        for (const c of t.channels) if (live ? !seenC.has(c) : !channels.has(c)) { channels.set(c, name); seenC.add(c); } } };
+    add(true); add(false);
     const key = [...text.matchAll(/\b([A-Z][A-Z0-9]+)-\d+\b/g)].find((m) => jira.has(m[1]));
     profile = key ? jira.get(key[1]) : channels.get(channel);
   }

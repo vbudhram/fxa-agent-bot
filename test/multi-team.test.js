@@ -160,3 +160,16 @@ test('a Jira draft card links a ticket on its team\'s site, else on the given si
   assert.match(t, /<https:\/\/rusty\.atlassian\.net\/browse\/RUST-9\|RUST-9>/);
   assert.match(t, /<https:\/\/jira\.example\.com\/browse\/FXA-1\|FXA-1>/);
 });
+
+test('a draft record does not take a route from an env entry', async () => {
+  const { resolveProfile } = await import('../src/profile.js');
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'teams-'));
+  writeFileSync(join(dir, 'index.json'), JSON.stringify({ schema: 1, teams: {
+    newteam: { label: 'New', status: 'draft', access: { open: true, channels: ['C0ABC0009'], jira_prefixes: ['MNTOR'] }, admins: [] } } }));
+  const env = { FXA_TEAMS_DIR: dir, PROFILE_CHANNELS: 'C0ABC0009:monitor', PROFILE_JIRA: 'MNTOR:monitor', PROFILE_OPEN: 'monitor', ALLOWED_USERS: '*' };
+  assert.equal(resolveProfile({ text: 'hello', channel: 'C0ABC0009', user: 'U0ABC0001', env }).profile, 'monitor');
+  assert.equal(resolveProfile({ text: 'fix MNTOR-1', channel: 'C0ABC0000', user: 'U0ABC0001', env }).profile, 'monitor');
+});
