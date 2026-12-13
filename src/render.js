@@ -1,5 +1,5 @@
 import { treeRows, shipRepos, shipHint } from './stack.js';
-import { isDefaultTeam, isJiraKey, jiraLink, teamProject } from './teams.js';
+import { hasFxaStack, isJiraKey, jiraLink, teamProject } from './teams.js';
 
 // Event → Slack message. Templates only: the bot states facts from events and
 // never invents status.
@@ -384,7 +384,7 @@ export function render(key, ev) {
         // A read-only profile ships nothing: Diff only.
         ...(ev.status === 'ready' && ev.changes !== 0 && !Array.isArray(ev.trees) ? [['Diff', 'diff'], ...(ev.read_only ? [] : ev.pr ? [['Update PR', 'open_pr']] : [['Open PR', 'open_pr'], ['Push branch', 'push_branch']])] : []),
         // team: the session's team. Only FxA's desktop is known to have Firefox and the running stack.
-        ...(ev.status === 'ready' && ev.changes !== 0 && ev.desktop ? [[isDefaultTeam(ev.team) ? 'Try it in Firefox' : "Try it on the runner's desktop", 'desktop']] : [])];
+        ...(ev.status === 'ready' && ev.changes !== 0 && ev.desktop ? [[hasFxaStack(ev.team) ? 'Try it in Firefox' : "Try it on the runner's desktop", 'desktop']] : [])];
       // untested: the host found a finished change that the runner could not check.
       const warn = ev.status === 'ready' && ev.untested ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: ':warning: Not tested here. Check it before you merge.' }] }] : [];
       return { text: plain(full), blocks: [md(head), ...warn, ...(row.length ? [buttons(key, ...row)] : []), ...trees], ...(more ? { more } : {}) };
@@ -540,8 +540,8 @@ export const HELP = [
 ].join('\n');
 
 // The commands and what the desktop shows, for a session's team: only FxA's desktop is known to have Firefox and the stack.
-export const helpFor = (team) => (isDefaultTeam(team) ? HELP : HELP.replace('a Linux desktop with Firefox on this sandbox', 'a Linux desktop on this sandbox'));
-export const desktopWhat = (team) => `${isDefaultTeam(team) ? 'Firefox against the running stack' : "the runner's desktop"}, and the repo read-only`;
+export const helpFor = (team) => (hasFxaStack(team) ? HELP : HELP.replace('a Linux desktop with Firefox on this sandbox', 'a Linux desktop on this sandbox'));
+export const desktopWhat = (team) => `${hasFxaStack(team) ? 'Firefox against the running stack' : "the runner's desktop"}, and the repo read-only`;
 
 // A whole reply that only asks to pause ("stop.", "pause for now please") is !pause; "stop doing X" still steers.
 export const PAUSE_ASK = /^(?:please\s+)?(?:pause|stop|hold)(?:[\s,]+(?:for now|please))*[\s.!]*$/i;

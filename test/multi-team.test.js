@@ -8,7 +8,7 @@ import { join } from 'node:path';
 const file = join(mkdtempSync(join(tmpdir(), 'multi-team-')), 'index.json');
 const team = (over = {}) => ({ label: 'Rusty', status: 'active', jira: 'RUST', site: 'https://rusty.atlassian.net', repos: ['example/rusty', 'example/rusty.tools'],
   access: { users: ['U0RUSTY1'], channels: ['C0RUSTY1'], jira_prefixes: ['RS'] }, ...over });
-writeFileSync(file, JSON.stringify({ schema: 1, teams: { rusty: team(), nosite: team({ jira: 'NOS', site: '', repos: [], access: {} }),
+writeFileSync(file, JSON.stringify({ schema: 1, teams: { rusty: team(), droid: team({ fxa_stack: true, jira: 'DRD', site: '', repos: [], access: {} }), nosite: team({ jira: 'NOS', site: '', repos: [], access: {} }),
   off: team({ status: 'disabled', jira: 'OFF', site: 'https://off.atlassian.net', repos: ['example/off'], access: {} }),
   bad: team({ jira: 'bad', site: 'https://evil.example.com', repos: ['example/ok', 'not a slug', 7], access: {} }) } }));
 Object.assign(process.env, { FXA_TEAMS_INDEX: file, JIRA_URL: 'https://jira.example.com', PROFILE_JIRA: 'MNTOR:monitor' });
@@ -102,6 +102,7 @@ test('the desktop is "Firefox" for FxA, and the runner\'s desktop for another te
   assert.equal(label(undefined), 'Try it in Firefox');
   assert.equal(label('fxa'), 'Try it in Firefox');
   assert.equal(label('rusty'), "Try it on the runner's desktop");
+  assert.equal(label('droid'), 'Try it in Firefox');   // a record team with the FxA stack
   assert.equal(R.helpFor('fxa'), R.HELP);
   assert.equal(R.helpFor(undefined), R.HELP);
   assert.match(R.HELP, /`!desktop` a Linux desktop with Firefox on this sandbox, just for you/);

@@ -25,7 +25,7 @@ function clean(index) {
       admins: only(t.admins, ID.user), prUsers: only(t.pr_users, ID.user),
       reviewRounds: Number.isInteger(t.review_rounds) && t.review_rounds >= 0 && t.review_rounds <= 5 ? t.review_rounds : 2,
       // The team's Jira project and Jira site ('' when unset), and its repos (owner/name).
-      jira: one(t.jira, ID.prefix), site: one(t.site, ID.site), repos: only(t.repos, ID.slug),
+      jira: one(t.jira, ID.prefix), site: one(t.site, ID.site), repos: only(t.repos, ID.slug), fxaStack: t.fxa_stack === true,
       // A team that takes a project's secret tickets does not claim the project: its key still starts the public team's session.
       prefixes: [...only(a.jira_prefixes, ID.prefix), ...(t.secret !== true && ID.prefix.test(t.jira ?? '') ? [t.jira] : [])] };
   }
@@ -59,6 +59,8 @@ export const channelTeam = (channel, env = process.env) => Object.entries(teamIn
 // The team a session with no profile runs as. profile.js exports it too; it lives here so teams.js imports nothing.
 export const defaultTeam = (env = process.env) => env.FXA_DEFAULT_TEAM || 'fxa';
 export const isDefaultTeam = (profile, env = process.env) => !profile || profile === defaultTeam(env);
+// A team with the FxA stack on its runner: the default team, or a record that says so.
+export const hasFxaStack = (profile, env = process.env) => isDefaultTeam(profile, env) || teamIndex(env)[profile]?.fxaStack === true;
 const active = (env) => Object.values(teamIndex(env)).filter((t) => t.status === 'active');
 // Every Jira project the bot knows, each with its Jira site ('': JIRA_URL): FXA, each record team's project
 // and prefixes, and the PROFILE_JIRA prefixes. FXA keeps JIRA_URL; only an active team gives a site.

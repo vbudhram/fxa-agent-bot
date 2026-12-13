@@ -1,5 +1,5 @@
 import { defuse, RUNTIMES, isCopilot } from './render.js';
-import { defaultTeam, isDefaultTeam, isJiraKey, jiraLink, teamSites, teamRepos } from './teams.js';
+import { defaultTeam, hasFxaStack, isJiraKey, jiraLink, teamSites, teamRepos } from './teams.js';
 import { DEFAULT_REPO } from './operator.js';
 
 // Card catalog: one pure builder per kind, data object in, {text, blocks, fallback} out.
@@ -184,7 +184,7 @@ function _tests(d) {
   const line = sec(dot(`${num(d.passed)} passed`, num(d.failed) > 0 && `*${d.failed} failed*`, errs(d.lint, 'lint'), errs(d.types, 'types')));
   const levels = {}; for (const p of d.plan ?? []) levels[p.level] = (levels[p.level] ?? 0) + 1;
   // /fxa-verify is an FxA skill: another team's card does not name it.
-  const skill = isDefaultTeam(d.profile) && '/fxa-verify';
+  const skill = hasFxaStack(d.profile) && '/fxa-verify';
   const said = dot(Object.keys(levels).length && `Plan: ${dot(...Object.entries(levels).map(([k, v]) => `${v} ${cut(k, 20)}`))}`, skill);
   return {
     text: plain(`Tests: ${num(d.passed)} passed, ${num(d.failed)} failed.${d.lint != null ? ` Lint ${d.lint} errors.` : ''}${d.types != null ? ` Types ${d.types} errors.` : ''}`),
