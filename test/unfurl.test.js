@@ -93,7 +93,9 @@ test('only mozilla/fxa pull request links get PR cards', () => {
   assert.deepEqual(got.map((l) => [l.kind, l.number, l.url]), [['pr', '21423', 'https://github.com/mozilla/fxa/pull/21423'],
     ['pr', '21423', 'https://github.com/mozilla/fxa/pull/21423/files']]);
   const e = entity(got[0], { attributes: {} });
-  assert.deepEqual([e.entity_type, e.external_ref], [TASK, { id: 'mozilla/fxa#21423', type: 'github_pr' }]);
+  assert.deepEqual([e.entity_type, e.external_ref], [TASK, { id: 'mozilla/fxa/pull/21423', type: 'github_pr' }]);
+  const dotted = entity({ kind: 'pr', url: 'u', repo: 'example/rusty.tools', number: '7' }, {});
+  assert.match(dotted.external_ref.id, /^[0-9a-zA-Z\-_:!/=]+$/, 'the characters Slack accepts in an id');
 });
 
 test('a PR card tags state, CI and reviews, sizes the change, and offers to investigate a failing CI', () => {

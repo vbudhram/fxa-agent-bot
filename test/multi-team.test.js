@@ -175,6 +175,13 @@ test('a draft record does not take a route from an env entry', async () => {
   assert.equal(resolveProfile({ text: 'fix MNTOR-1', channel: 'C0ABC0000', user: 'U0ABC0001', env }).profile, 'monitor');
 });
 
+test('a pasted PR link\'s card links the Jira key to its team\'s site', () => {
+  const jira = (key) => U.prPayload({ number: 1, url: 'https://github.com/example/rusty/pull/1', state: 'OPEN', jira: key }).custom_fields.find((f) => f.key === 'jira');
+  assert.deepEqual(jira('RUST-12'), { key: 'jira', label: 'Jira', value: 'RUST-12', type: 'string', link: 'https://rusty.atlassian.net/browse/RUST-12' });
+  assert.equal(jira('FXA-1').link, 'https://jira.example.com/browse/FXA-1');
+  assert.equal(jira('SEC-1').link, undefined);
+});
+
 test('a PR card names the team whose repo the PR is in, the default team first', async () => {
   assert.equal(T.repoTeam('example/rusty', env), 'rusty');
   assert.equal(T.repoTeam('example/off', env), undefined, 'a team that is not active');

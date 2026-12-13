@@ -1,7 +1,7 @@
 // Work Object cards for links the bot knows: a watch link shows its thread's session,
 // a Jira link its ticket, a Sentry link its issue. Pure: app.js fetches them and posts the card.
 
-import { isJiraKey, jiraSite, teamRepos } from './teams.js';
+import { isJiraKey, jiraLink, jiraSite, teamRepos } from './teams.js';
 
 const TASK = 'slack#/entities/task';
 const INCIDENT = 'slack#/entities/incident';
@@ -111,7 +111,7 @@ export function prPayload(pr, icons = ICONS) {
     { key: 'ci', label: 'CI', value: ci[0], type: 'string', tag_color: ci[1] },
     { key: 'review', label: 'Reviews', value: review[0], type: 'string', tag_color: review[1] },
     { key: 'size', label: 'Size', value: `+${n(pr.additions)} −${n(pr.deletions)} · ${n(pr.files)} files`, type: 'string' },
-    ...(pr.jira ? [{ key: 'jira', label: 'Jira', value: pr.jira, type: 'string' }] : []),
+    ...(pr.jira ? [{ key: 'jira', label: 'Jira', value: pr.jira, type: 'string', ...(jiraLink(pr.jira) ? { link: jiraLink(pr.jira) } : {}) }] : []),
   ];
   return {
     attributes: { title: { text: firstLine(pr.title) || `#${pr.number}` }, display_id: `#${pr.number}`, display_type: 'Pull request',
@@ -131,11 +131,12 @@ export function prPayload(pr, icons = ICONS) {
 export const visibleLinks = (channel, user, links, allowed) =>
   (user && allowed(channel, user) ? links.filter((l) => l.kind !== 'watch' || l.channel === channel) : []);
 
+// Slack refuses the whole card when an id has a character outside [0-9a-zA-Z-_:!/=], such as the dot a repo name can have.
 export const entity = (link, payload) => ({
   app_unfurl_url: link.url, url: link.url,
   external_ref: link.kind === 'watch' ? { id: `${link.channel}:${link.ts}`, type: 'watch' }
     : link.kind === 'sentry' ? { id: link.id ?? link.ref, type: 'sentry' }
-      : link.kind === 'pr' ? { id: `${link.repo}#${link.number}`, type: 'github_pr' } : { id: link.key, type: 'jira' },
+      : link.kind === 'pr' ? { id: `${link.repo}/pull/${link.number}`.replaceAll('.', '!'), type: 'github_pr' } : { id: link.key, type: 'jira' },
   entity_type: link.kind === 'sentry' ? INCIDENT : TASK, entity_payload: payload,
 });
 
