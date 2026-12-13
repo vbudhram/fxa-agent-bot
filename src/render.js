@@ -1,4 +1,5 @@
 import { treeRows, shipRepos, shipHint } from './stack.js';
+import { isDefaultTeam, isJiraKey, jiraLink, teamProject } from './teams.js';
 
 // Event → Slack message. Templates only: the bot states facts from events and
 // never invents status.
@@ -21,14 +22,10 @@ const esc = (t) => defuse(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 // " in owner/repo" for a team stack's event, which names its repo.
 const repoOf = (ev) => (/^[\w.-]+\/[\w.-]+$/.test(ev.repo ?? '') ? ` in ${ev.repo}` : '');
 const gh = (u) => (/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull\/\d+|compare\/[\w./%?=&-]+)$/.test(String(u ?? '')) ? u : '');
-// A bare FXA key links to its ticket; code blocks, code, links and URLs are left as written.
-const jiraLinks = (t) => {
-  const base = process.env.JIRA_URL;
-  if (!base) return t;
-  return t.split(/(```[\s\S]*?```)/).map((part, i) => (i % 2 ? part : part.replace(
-    /(\[[^\]]*\]\([^)]*\)|`[^`]*`|https?:\/\/\S+)|(?<![\w-])(FXA-\d+)\b/g,
-    (m, keep, key) => keep ?? `[${key}](${base}/browse/${key})`))).join('');
-};
+// A bare key of a known Jira project links to its ticket; code blocks, code, links and URLs are left as written.
+const jiraLinks = (t) => t.split(/(```[\s\S]*?```)/).map((part, i) => (i % 2 ? part : part.replace(
+  /(\[[^\]]*\]\([^)]*\)|`[^`]*`|https?:\/\/\S+)|(?<![\w-])([A-Z][A-Z0-9]+-\d+)\b/g,
+  (m, keep, key) => { const url = keep ? '' : jiraLink(key); return url ? `[${key}](${url})` : m; }))).join('');
 const md = (raw) => {
   const text = jiraLinks(defuse(raw));
   return { type: 'markdown', text: text.length > MD_MAX ? `${text.slice(0, MD_MAX)}\n\n_(cut at ${MD_MAX} characters; ask for the rest)_` : text };
@@ -170,14 +167,15 @@ const READY = ['Mark ready for review', 'pr_ready'];
 // What changed on the PR: a string, or { text, buttons } when the owner can act on it.
 // ciByRound: an automatic round posts the CI failure itself (ciNote); endByStop: the
 // session's stop posts the merge or close (prEndedNote). Either way, one message, not two.
-export function prChanges(prev, cur, { ciByRound = false, endByStop = false, jiraOffer = false } = {}) {
+// project: the Jira project of the session's team ('' when the bot cannot tell), for the ticket offer.
+export function prChanges(prev, cur, { ciByRound = false, endByStop = false, jiraOffer = false, project = teamProject() } = {}) {
   if (!cur) return [];
   const out = [], was = prev ?? { ci: 'running', reviews: [] };
   const url = gh(cur.url), link = (label) => (url ? ` <${url}|${label}>` : '');
   const checks = url ? ` <${url}/checks|Checks>` : '';
   // A session PR with no ticket: offer one, once, when the bot first sees the PR (JIRA_OFFER=1).
   if (jiraOffer && !prev && cur.state === 'OPEN' && !cur.jira) {
-    out.push({ text: `${link('The PR')} has no Jira ticket. Tap to create an FXA task from it, linked to the PR and this thread.`.trim(), buttons: [['Create Jira ticket', 'create_jira']] });
+    out.push({ text: `${link('The PR')} has no Jira ticket. Tap to create ${project === 'FXA' ? 'an FXA task' : project ? `a Jira task in ${project}` : 'a Jira task'} from it, linked to the PR and this thread.`.trim(), buttons: [['Create Jira ticket', 'create_jira']] });
   }
   if (cur.ci !== was.ci && cur.ci === 'fail' && !ciByRound) {
     const infraOnly = cur.failing.length && cur.failing.every((n) => cur.infra.includes(n));
@@ -201,7 +199,7 @@ export function prChanges(prev, cur, { ciByRound = false, endByStop = false, jir
   if (cur.state !== was.state && ['MERGED', 'CLOSED'].includes(cur.state) && !endByStop) out.push(prEndedNote(cur));
   return out;
 }
-const ticketOf = (cur) => process.env.JIRA_URL && /^FXA-\d+$/.test(cur?.jira ?? '') ? ` Ticket: <${process.env.JIRA_URL}/browse/${cur.jira}|${cur.jira}>.` : '';
+const ticketOf = (cur) => (jiraLink(cur?.jira) ? ` Ticket: <${jiraLink(cur.jira)}|${cur.jira}>.` : '');
 // The PR's state on one line, edited into its one message as CI, reviews and merging move:
 // "PR #12 · draft · ❌ CI failed (unit) · ana asked for changes · merge conflicts with main".
 const REVIEW_WORD = { APPROVED: 'approved', CHANGES_REQUESTED: 'asked for changes', COMMENTED: 'commented' };
@@ -385,7 +383,8 @@ export function render(key, ev) {
         // No changed file: nothing to diff or ship. Push branch only before a PR; after it, Update PR pushes.
         // A read-only profile ships nothing: Diff only.
         ...(ev.status === 'ready' && ev.changes !== 0 && !Array.isArray(ev.trees) ? [['Diff', 'diff'], ...(ev.read_only ? [] : ev.pr ? [['Update PR', 'open_pr']] : [['Open PR', 'open_pr'], ['Push branch', 'push_branch']])] : []),
-        ...(ev.status === 'ready' && ev.changes !== 0 && ev.desktop ? [['Try it in Firefox', 'desktop']] : [])];
+        // team: the session's team. Only FxA's desktop is known to have Firefox and the running stack.
+        ...(ev.status === 'ready' && ev.changes !== 0 && ev.desktop ? [[isDefaultTeam(ev.team) ? 'Try it in Firefox' : "Try it on the runner's desktop", 'desktop']] : [])];
       // untested: the host found a finished change that the runner could not check.
       const warn = ev.status === 'ready' && ev.untested ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: ':warning: Not tested here. Check it before you merge.' }] }] : [];
       return { text: plain(full), blocks: [md(head), ...warn, ...(row.length ? [buttons(key, ...row)] : []), ...trees], ...(more ? { more } : {}) };
@@ -539,6 +538,10 @@ export const HELP = [
   '',
   'Reply in the thread to tell me what to do. When other people are in the thread, tag me, so I know the reply is for me. After a pause, a reply or a tag starts the work again. After a stop, only a tag starts it again. After the PR merges or closes, a tag starts new work.',
 ].join('\n');
+
+// The commands and what the desktop shows, for a session's team: only FxA's desktop is known to have Firefox and the stack.
+export const helpFor = (team) => (isDefaultTeam(team) ? HELP : HELP.replace('a Linux desktop with Firefox on this sandbox', 'a Linux desktop on this sandbox'));
+export const desktopWhat = (team) => `${isDefaultTeam(team) ? 'Firefox against the running stack' : "the runner's desktop"}, and the repo read-only`;
 
 // A whole reply that only asks to pause ("stop.", "pause for now please") is !pause; "stop doing X" still steers.
 export const PAUSE_ASK = /^(?:please\s+)?(?:pause|stop|hold)(?:[\s,]+(?:for now|please))*[\s.!]*$/i;
@@ -794,6 +797,7 @@ export function trimContext(lines, max = 6000, per = 1500, head = 1600) {
 // cost) and no buttons. Each time is a Slack date token, so each reader sees it in their own zone.
 const UTC_FMT = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
 export const dateToken = (t) => `<!date^${Math.floor(t)}^{date_short_pretty} at {time}|${UTC_FMT.format(new Date(t * 1000)).replace(',', '')} UTC>`;
+// How the team named fxa is written; not the default team, which FXA_DEFAULT_TEAM can rename.
 const teamName = (t) => (t === 'fxa' ? 'FxA' : t);
 // A routine run as people read it in the channel: its routine and team, never its sentinel owner.
 export const routineLabel = (r) => `${esc(r.name)} (routine for ${esc(teamName(r.team))})`;

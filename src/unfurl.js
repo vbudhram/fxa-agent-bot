@@ -1,6 +1,8 @@
 // Work Object cards for links the bot knows: a watch link shows its thread's session,
 // a Jira link its ticket, a Sentry link its issue. Pure: app.js fetches them and posts the card.
 
+import { isJiraKey, jiraSite, teamRepos } from './teams.js';
+
 const TASK = 'slack#/entities/task';
 const INCIDENT = 'slack#/entities/incident';
 const STATE_COLOR = { active: 'blue', starting: 'blue', wrapping: 'blue', queued: 'gray', paused: 'yellow',
@@ -16,20 +18,21 @@ const icon = (base, name, alt) => ({ url: `${base}/${name}.png`, alt_text: alt }
 
 // The links a card can be made for: { kind: 'watch', url, channel, ts }, { kind: 'jira', url, key }
 // or { kind: 'sentry', url, ref } (an issue id or short id), or { kind: 'pr', url, number } on github (owner/repo).
-export function parseLinks(urls, { gateway, jira, sentry, github }) {
-  const out = [];
+// jira: the default Jira site; a team's own site serves its keys. github: the default repo; an active team's repos count too.
+export function parseLinks(urls, { gateway, jira, sentry, github }, env = process.env) {
+  const out = [], repos = [github, ...teamRepos(env)].filter(Boolean);
   for (const url of urls) {
     let u; try { u = new URL(url); } catch { continue; }
-    let m;
+    let m, repo;
     if (gateway && u.host === host(gateway) && (m = u.pathname.match(/^\/w\/([A-Z0-9]+):(\d+\.\d+)\/?$/))) {
       out.push({ kind: 'watch', url, channel: m[1], ts: m[2] });
-    } else if (jira && u.host === host(jira) && (m = u.pathname.match(/^\/browse\/(FXA-\d+)\/?$/))) {
+    } else if ((m = u.pathname.match(/^\/browse\/([A-Z][A-Z0-9]+-\d+)\/?$/)) && isJiraKey(m[1], env) && u.host === host(jiraSite(m[1], { ...env, JIRA_URL: jira }))) {
       out.push({ kind: 'jira', url, key: m[1] });
     } else if (sentry && u.host === host(sentry) && (m = u.pathname.match(/^\/issues\/(\d+|[A-Z0-9]+(?:-[A-Z0-9]+)+)\/?$/i))) {
       out.push({ kind: 'sentry', url, ref: m[1] });
-    } else if (github && u.host === 'github.com' && u.pathname.toLowerCase().startsWith(`/${github.toLowerCase()}/pull/`)
+    } else if (u.host === 'github.com' && (repo = repos.find((r) => u.pathname.toLowerCase().startsWith(`/${r.toLowerCase()}/pull/`)))
       && (m = u.pathname.match(/\/pull\/(\d+)(?:\/[a-z]*)?\/?$/))) {
-      out.push({ kind: 'pr', url, number: m[1], repo: github });
+      out.push({ kind: 'pr', url, number: m[1], repo });
     }
   }
   return out;

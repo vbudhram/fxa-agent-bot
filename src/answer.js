@@ -3,6 +3,7 @@
 // request that plainly asks for that work skips the look. The person sees one
 // bot: the same card, the same status rows and the same summary either way.
 import { md, stage } from './render.js';
+import { isDefaultTeam } from './teams.js';
 
 // Only the request is matched, not the thread context the bot appends to it.
 const WORK = /\b(?:fix|implement|refactor|rebase|push|open (?:a |the )?(?:pr|pull request)|create (?:a |the )?(?:pr|pull request)|run (?:the |all )?(?:\w+ )?tests?|record|video|screenshot|install|deploy|reproduce|repro|sandbox|build (?:a|an|the|me))\b/i;
@@ -36,7 +37,7 @@ export const findingsOf = (res) => [res.upgrade?.findings, res.answer && `Its re
 // for Android and the person may start it there, else the thread's own. A resume or another team keeps its own.
 export const ANDROID_TEAM = process.env.ANDROID_PROFILE || 'fxa-android';
 export const handoffProfile = (p, res, may) =>
-  (res?.upgrade?.android === true && !p.resume_from && (!p.profile || p.profile === 'fxa') && may(ANDROID_TEAM) ? ANDROID_TEAM : p.profile);
+  (res?.upgrade?.android === true && !p.resume_from && isDefaultTeam(p.profile) && may(ANDROID_TEAM) ? ANDROID_TEAM : p.profile);
 
 // The card and the first status row, the same for both paths.
 export const ON_IT = 'On it! The status below shows each step and how long it took.';

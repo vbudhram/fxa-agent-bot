@@ -4,7 +4,9 @@
 // Any profile but fxa is only for the people PROFILE_USERS lists (monitor:U1+U2), or for
 // everyone allowed when PROFILE_OPEN names it. A team record (teams.js) adds its own rules:
 // an active record is open, or lists its users, and routes its channels and Jira prefixes.
-import { teamIndex } from './teams.js';
+import { teamIndex, defaultTeam } from './teams.js';
+
+export { defaultTeam };
 
 const pairs = (v) => new Map((v || '').split(',').map((p) => p.trim().split(':')).filter((p) => p.length === 2 && p[0] && p[1]));
 
@@ -17,16 +19,19 @@ export function resolveProfile({ text, channel, user, env = process.env }) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(profile)) return { error: `"${flag[1]}" is not a team name.` };
     text = text.trim().slice(flag[0].length).trim();
   } else {
-    const jira = pairs(env.PROFILE_JIRA), channels = pairs(env.PROFILE_CHANNELS);
+    // A record's prefix or channel wins; an env entry applies only where no record claims it.
+    const recJira = new Map(), recChannels = new Map();
     for (const [name, t] of Object.entries(teamIndex(env))) {
-      for (const p of t.prefixes) if (!jira.has(p)) jira.set(p, name);
-      for (const c of t.channels) if (!channels.has(c)) channels.set(c, name);
+      for (const p of t.prefixes) if (!recJira.has(p)) recJira.set(p, name);
+      for (const c of t.channels) if (!recChannels.has(c)) recChannels.set(c, name);
     }
+    const jira = new Map([...pairs(env.PROFILE_JIRA), ...recJira]), channels = new Map([...pairs(env.PROFILE_CHANNELS), ...recChannels]);
     const key = [...text.matchAll(/\b([A-Z][A-Z0-9]+)-\d+\b/g)].find((m) => jira.has(m[1]));
     profile = key ? jira.get(key[1]) : channels.get(channel);
   }
   // The text too: a !stack pick in the thread can override the refusal (onMention).
-  if (!mayStart(profile || 'fxa', user, env)) return { error: `You can't start a ${profile || 'fxa'} session: you are not on that team, or the team is not active.${askAdmins(profile, env)}`, text };
+  const team = profile || defaultTeam(env);
+  if (!mayStart(team, user, env)) return { error: `You can't start a ${team} session: you are not on that team, or the team is not active.${askAdmins(profile, env)}`, text };
   return { profile, text };
 }
 
@@ -59,7 +64,7 @@ export function mayOpenPr(profile, user, env = process.env) {
 // record by PROFILE_OPEN (everyone allowed here) or PROFILE_USERS. The !stack picker (teamsFor) uses it too.
 export function mayStart(profile, user, env = process.env) {
   // FxA stays behind ALLOWED_USERS: a person only another team lists gets that team, not FxA.
-  if (profile === 'fxa') { const u = (env.ALLOWED_USERS || '').split(',').map((x) => x.trim()); return u.includes('*') || u.includes(user); }
+  if (profile === defaultTeam(env)) { const u = (env.ALLOWED_USERS || '').split(',').map((x) => x.trim()); return u.includes('*') || u.includes(user); }
   const t = teamIndex(env)[profile];
   // On the dev bot, a team admin can try a draft before it goes live.
   if (t?.status === 'draft' && env.ROUTINES_ENV === 'dev') return t.admins.includes(user);

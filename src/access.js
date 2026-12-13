@@ -1,4 +1,5 @@
 import { shipRepos } from './stack.js';
+import { defaultTeam } from './teams.js';
 
 // CHANNEL_GATES=CPUBLIC:CPRIVATE: in CPUBLIC, only members of CPRIVATE may use the bot.
 export const parseGates = (v) => new Map((v || '').split(',').map((p) => p.trim().split(':')).filter((p) => p.length === 2 && p[0] && p[1]));
@@ -98,5 +99,5 @@ export function sessionTeam(s, lookup) {
     if (!from) break;
     cur = lookup(from);
   }
-  return 'fxa';
+  return defaultTeam();
 }

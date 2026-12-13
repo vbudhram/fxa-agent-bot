@@ -1,6 +1,7 @@
 // Jira tickets from a session (the controller's FXA_JIRA_DRAFTS). The agent drafts; a person files.
 // A clear request from a person files at once with Undo; anything else shows the draft card first.
 import { defuse } from './render.js';
+import { teamSite } from './teams.js';
 
 // A request that names a ticket, in the person's own words: "file a ticket", "make a Jira for this".
 export const JIRA_ASK = /\b(?:file|create|open|make|raise|log|add)\b[^.?!\n]{0,30}\b(?:jiras?|tickets?|bug reports?|issues?|stor(?:y|ies))\b|\b(?:file|open|raise|log)\b[^.?!\n]{0,20}\bbugs?\b/i;
@@ -16,13 +17,14 @@ export const asksForJira = (text) => [JIRA_ASK, JIRA_CONSENT, JIRA_CHANGE].some(
 const code = (t) => `\`\`\`${String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/```/g, "'''") || ' '}\`\`\``;
 const esc = (t) => defuse(String(t ?? '')).replace(/[<>&*_~`]/g, ' ').replace(/\s+/g, ' ').trim();
 const btn = (text, action_id, value, style) => ({ type: 'button', text: { type: 'plain_text', text }, action_id, value, ...(style ? { style } : {}) });
+// A ticket's link: on its team's Jira site when the team has one, else on jiraUrl.
+const ticketLink = (t, jiraUrl) => { const base = teamSite(t) || jiraUrl; return base ? `<${base}/browse/${t}|${t}>` : t; };
 const dupLine = (dups, jiraUrl) => (dups?.length
-  ? `Possible duplicates: ${dups.map((d) => `${jiraUrl ? `<${jiraUrl}/browse/${d.key}|${d.key}>` : d.key} ${esc(d.summary).slice(0, 80)}`).join(' · ')}`
+  ? `Possible duplicates: ${dups.map((d) => `${ticketLink(d.key, jiraUrl)} ${esc(d.summary).slice(0, 80)}`).join(' · ')}`
   : null);
 const PRIVATE_NOTE = (p) => `:lock: This thread is private. Everyone who can read ${p} in Jira can read the ticket.`;
 const labelLine = (l) => (l?.length ? `Labels: ${l.map(esc).join(', ')}` : null);
 
-const ticketLink = (t, jiraUrl) => (jiraUrl ? `<${jiraUrl}/browse/${t}|${t}>` : t);
 // What a change does, one line each.
 export const changeLines = (d) => [
   d.type && `Type: ${d.type}`, d.summary && `Summary: ${esc(d.summary)}`,
@@ -70,7 +72,7 @@ export function draftCard(d, key, { privateChannel = false, jiraUrl = '' } = {})
 
 // filedCard(f)   f: {key, ticket, project, summary, labels, by, fixme, dups, privateChannel, jiraUrl, undo}. undo: false once it is too late.
 export function filedCard(f) {
-  const link = f.jiraUrl ? `<${f.jiraUrl}/browse/${f.ticket}|${f.ticket}>` : f.ticket;
+  const link = ticketLink(f.ticket, f.jiraUrl);
   const v = `${f.key}|${f.ticket}|${f.by}`;
   const notes = [labelLine(f.labels), dupLine(f.dups, f.jiraUrl), f.privateChannel ? PRIVATE_NOTE(f.project) : null].filter(Boolean);
   return {

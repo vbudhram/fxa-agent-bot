@@ -76,13 +76,18 @@ test('IDs that are not Slack or Jira IDs are dropped', () => {
   assert.deepEqual([t.rusty.users, t.rusty.channels, t.rusty.prefixes], [['U0RUSTY1'], ['C0RUSTY1'], ['RS', 'RUST']]);
 });
 
-test("a record's channel and Jira keys route to it; the env's own rules win", () => {
+test("a record's channel and Jira keys route to it, and win over an old env entry", () => {
   write({ rusty: rusty(), clash: rusty({ jira: 'MNTOR', access: { users: ['U0RUSTY1'], channels: [], jira_prefixes: [] } }) });
   assert.equal(resolveProfile({ text: 'look at this', channel: 'C0RUSTY1', user: 'U0RUSTY1', env }).profile, 'rusty');
   assert.equal(resolveProfile({ text: 'fix RUST-12', channel: 'COTHER', user: 'U0RUSTY1', env }).profile, 'rusty');
   assert.equal(resolveProfile({ text: 'fix RS-3', channel: 'COTHER', user: 'U0RUSTY1', env }).profile, 'rusty');
-  // MNTOR is the env's (PROFILE_JIRA): it routes to monitor, not to the record that also names it.
-  assert.match(resolveProfile({ text: 'fix MNTOR-1', channel: 'COTHER', user: 'U0RUSTY1', env }).error, /monitor/);
+  // MNTOR is in the env too (PROFILE_JIRA=MNTOR:monitor): the record that names it wins.
+  assert.equal(resolveProfile({ text: 'fix MNTOR-1', channel: 'COTHER', user: 'U0RUSTY1', env }).profile, 'clash');
+  const old = { ...env, PROFILE_JIRA: 'MNTOR:monitor,OLD:monitor', PROFILE_CHANNELS: 'C0RUSTY1:monitor,C0OLD001:monitor' };
+  assert.equal(resolveProfile({ text: 'look at this', channel: 'C0RUSTY1', user: 'U0RUSTY1', env: old }).profile, 'rusty', "the record's channel wins");
+  // The env entry still applies where no record claims the prefix or the channel.
+  assert.match(resolveProfile({ text: 'fix OLD-1', channel: 'COTHER', user: 'U0RUSTY1', env: old }).error, /monitor/);
+  assert.match(resolveProfile({ text: 'hi', channel: 'C0OLD001', user: 'U0RUSTY1', env: old }).error, /monitor/);
   assert.match(resolveProfile({ text: 'hi', channel: 'C0RUSTY1', user: 'U0OTHER1', env }).error, /rusty/);
 });
 

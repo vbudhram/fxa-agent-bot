@@ -1,4 +1,6 @@
 import { defuse, RUNTIMES, isCopilot } from './render.js';
+import { defaultTeam, isDefaultTeam, isJiraKey, jiraLink, teamSites, teamRepos } from './teams.js';
+import { DEFAULT_REPO } from './operator.js';
 
 // Card catalog: one pure builder per kind, data object in, {text, blocks, fallback} out.
 // fallback is the block list to send once when Slack answers invalid_blocks (null: none).
@@ -29,12 +31,12 @@ const num = (n) => (Number.isFinite(n) ? n : 0);
 const ago = (iso, now = Date.now()) => { const m = Math.round((now - Date.parse(iso)) / 60_000);
   return !Number.isFinite(m) || m < 0 ? '' : m < 60 ? `${m}m ago` : m < 2880 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
 
-// URL allowlist: github.com, and the Jira, Sentry, Argo CD and Grafana bases from env, and Slack permalinks.
+// URL allowlist: github.com, the Jira, Sentry, Argo CD and Grafana bases from env, the Jira sites of the active teams, and Slack permalinks.
 export function safeUrl(u) {
   let url; try { url = new URL(String(u ?? '')); } catch { return ''; }
   if (url.protocol !== 'https:' || url.username || url.password) return '';
   if (url.host === 'github.com' || /^[a-z0-9-]+\.slack\.com$/.test(url.host)) return url.href;
-  const bases = ['JIRA_URL', 'SENTRY_URL', 'ARGO_URL', 'GRAFANA_URL'].map((k) => process.env[k]).filter(Boolean);
+  const bases = [...['JIRA_URL', 'SENTRY_URL', 'ARGO_URL', 'GRAFANA_URL'].map((k) => process.env[k]).filter(Boolean), ...teamSites()];
   return bases.some((b) => { try { const x = new URL(b); return x.origin === url.origin && url.pathname.startsWith(x.pathname.replace(/\/?$/, '/')); } catch { return false; } }) ? url.href : '';
 }
 // A mrkdwn link when the URL is allowed, else the bare label.
@@ -45,7 +47,9 @@ const btn = (text, action_id, value, { url, style, confirm } = {}) => ({ type: '
 const open = (text, url, value) => (safeUrl(url) ? btn(text, 'wo_open', value, { url: safeUrl(url) }) : null);
 const btns = (...b) => b.filter(Boolean).slice(0, L.buttons);
 const actions = (els) => (els.length ? [{ type: 'actions', elements: els }] : []);
-const jiraUrl = (key) => (process.env.JIRA_URL && /^FXA-\d+$/.test(key ?? '') ? `${process.env.JIRA_URL.replace(/\/+$/, '')}/browse/${key}` : '');
+const jiraUrl = (key) => jiraLink(key);
+// The repo a PR card does not name: the bot's own.
+const ownRepo = () => process.env.PIPE_REPO_SLUG || DEFAULT_REPO;
 const plain = (t) => cut(String(t ?? '').replace(/[*_`>|]/g, ''), L.text);
 const capBlocks = (b) => b.slice(0, L.blocks);
 
@@ -64,7 +68,7 @@ function _pr(d) {
   const next = live ? [conflict && btn('Rebase onto main', 'rebase_pr', d.key), changers.length && btn('Fix review', 'fix_review', d.key),
     state === 'draft' && d.ci === 'pass' && btn('Mark ready', 'pr_ready', d.key), !d.jira && btn('Create Jira', 'create_jira', d.key)].filter(Boolean) : [];
   if (next[0]) next[0].style = 'primary';
-  const repo = d.repo && d.repo !== (process.env.PIPE_REPO_SLUG || 'mozilla/fxa') ? d.repo : '';
+  const repo = d.repo && d.repo !== ownRepo() ? d.repo : '';
   const subtitle = dot(cap(conflict ? 'merge conflict' : state), repo, d.additions != null && `+${d.additions} −${num(d.deletions)}`, d.files != null && nfiles(d.files));
   const title = `#${n} ${d.title ?? ''}`;
   return {
@@ -97,7 +101,7 @@ function _turn(d) {
 function _tools(d) {
   const repos = d.repos ?? [], mcp = d.mcp ?? [], rt = RUNTIMES[d.runtime] ?? { name: d.runtime ?? 'Claude' };
   const repoLine = repos.map((r) => `${pill(r.slug)} ${r.write ? 'write' : 'read'}`).join(', ') || 'No repos';
-  const head = ctx(dot(`*${cut(d.profile ?? 'fxa', 40)}* profile`, rt.name, d.read_only ? 'read only' : 'read and write'));
+  const head = ctx(dot(`*${cut(d.profile ?? defaultTeam(), 40)}* profile`, rt.name, d.read_only ? 'read only' : 'read and write'));
   return {
     text: plain(`This session uses ${repos.map((r) => `${r.slug} (${r.write ? 'write' : 'read'})`).join(', ') || 'no repos'}, and connects to ${mcp.join(', ') || 'no connectors'}.`),
     // Two lines, not a carousel: on a phone the second card hid behind a swipe.
@@ -111,7 +115,7 @@ function _tools(d) {
 // fields with "(none)" or "Unassigned" for an empty one, and one menu for the actions.
 const noneWord = (v) => (v && !/^\(?none\)?$/i.test(v) ? v : '(none)');
 function _jira(d) {
-  if (!d?.key || !/^FXA-\d+$/.test(d.key)) return null;
+  if (!isJiraKey(d?.key)) return null;
   const url = safeUrl(jiraUrl(d.key)), field = (k, v) => `${k}: *${v}*`;
   const more = { type: 'overflow', action_id: 'wo_investigate', options: [{ text: pt('Investigate', 75), value: `jira:${d.key}` },
     ...(url ? [{ text: pt('Open in Jira', 75), value: 'open', url }] : [])] };
@@ -179,10 +183,12 @@ function _tests(d) {
   const errs = (n, what) => (n == null ? '' : n ? `*${n} ${what} errors*` : `${what} clean`);
   const line = sec(dot(`${num(d.passed)} passed`, num(d.failed) > 0 && `*${d.failed} failed*`, errs(d.lint, 'lint'), errs(d.types, 'types')));
   const levels = {}; for (const p of d.plan ?? []) levels[p.level] = (levels[p.level] ?? 0) + 1;
-  const plan = Object.keys(levels).length ? footer(`Plan: ${dot(...Object.entries(levels).map(([k, v]) => `${v} ${cut(k, 20)}`))}`, '/fxa-verify') : footer('/fxa-verify');
+  // /fxa-verify is an FxA skill: another team's card does not name it.
+  const skill = isDefaultTeam(d.profile) && '/fxa-verify';
+  const said = dot(Object.keys(levels).length && `Plan: ${dot(...Object.entries(levels).map(([k, v]) => `${v} ${cut(k, 20)}`))}`, skill);
   return {
     text: plain(`Tests: ${num(d.passed)} passed, ${num(d.failed)} failed.${d.lint != null ? ` Lint ${d.lint} errors.` : ''}${d.types != null ? ` Types ${d.types} errors.` : ''}`),
-    blocks: [line, plan],
+    blocks: said ? [line, footer(said)] : [line],
     fallback: null,
   };
 }
@@ -298,10 +304,11 @@ export function prFromStatus(cur, { key, repo, rounds, roundsMax } = {}) {
 }
 
 // Agent card protocol: a fenced ```fxa-card {"kind","ref"}``` block. Only kind and ref are read.
-const REPO = () => (process.env.PIPE_REPO_SLUG || 'mozilla/fxa').replace(/[.]/g, '\\.');
+// A PR link of the bot's own repo, or of a repo of an active team.
+const prUrl = (r) => { const m = r.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d{1,7}$/); return Boolean(m) && [ownRepo(), ...teamRepos()].includes(m[1]); };
 const REF = {
-  pr: (r) => /^\d{1,7}$/.test(r) || new RegExp(`^https://github\\.com/${REPO()}/pull/\\d{1,7}$`).test(r),
-  jira: (r) => /^FXA-\d{1,6}$/.test(r),
+  pr: (r) => /^\d{1,7}$/.test(r) || prUrl(r),
+  jira: (r) => /^[A-Z0-9]+-\d{1,6}$/.test(r) && isJiraKey(r),
   sentry: (r) => /^\d{1,20}$|^[A-Z0-9-]{3,40}$/.test(r),
   ci: (r) => /^\d{1,7}$/.test(r),
   deploy: (r) => /^fxa-[a-z0-9-]{1,50}$|^\*$/.test(r),

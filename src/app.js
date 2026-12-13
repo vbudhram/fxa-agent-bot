@@ -13,8 +13,9 @@ import * as live from './live.js';
 import { statusMessage } from './status.js';
 import { pollEvery, reachable, missed, replayMark, replayable, mediaDue, mediaSettled } from './poll.js';
 import * as unfurl from './unfurl.js';
-import { resolveProfile, mayStart, isAdmin, mayOpenPr, askAdmins } from './profile.js';
-import { teamChannels, reviewRounds, teamMember, channelTeam } from './teams.js';
+import { resolveProfile, mayStart, isAdmin, mayOpenPr, askAdmins, defaultTeam } from './profile.js';
+import { teamChannels, reviewRounds, teamMember, channelTeam, isDefaultTeam, teamProject, teamSite } from './teams.js';
+import { JIRA_URL, SENTRY_URL, DEFAULT_REPO } from './operator.js';
 import { ROUTINES_ENV, TICK_MS, NO_CHANNEL, inFlightGuard, muted, mutedReply, pollChannels, pollUsers } from './routines.js';
 import { ingest } from './db.js';
 import { parseStack, linkedWork, teamAlias, stackHelp, teamsFor, pickerRefusal, stackTeamCard, stackRepoCard, stackRepos, valueRepo, prView, prPatch, followTargets, carryPrs,
@@ -27,7 +28,7 @@ import * as cards from './cards.js';
 import { forBotFromOthers, tippedInThread, othersIn, isCopilot, copilotNote, copilotRound, ciRound, spokeSincePush, roundOutcome, reviewNudge, reviewRound, reviewNote, roundAsk, pauseAsk, lastBotSaid, readyNote, prBodyNote } from './render.js';
 import { randomBytes } from 'node:crypto';
 import { routineStart, routineSkip, routineEnd, routineEndLine, routineReportPlan, routineFoot, routineHint, routineLabel, fixStart, fixEnd, fixEndLine, fixSkip, invStart, invEnd, invEndLine } from './render.js';
-import { render, rateLimitLine, startCard, md, buttons, RUNTIMES, operatorProblem, diffStat, summaryLine, prChanges, settleMergeable, prEndedNote, ciNote, homeView, planLines, errorDigest, errorsToDm, HELP, closestCommand, logWord, shCmd, replayNote, toSomeoneElse, asideBlock, REBASE_PROMPT, operatorNext, fileRefs, distinctFiles, maskUpload, slackArgs, LOST_REPLY, mediaKind, mediaUpload, PAUSE_ASK } from './render.js';
+import { render, rateLimitLine, startCard, md, buttons, RUNTIMES, operatorProblem, diffStat, summaryLine, prChanges, settleMergeable, prEndedNote, ciNote, homeView, planLines, errorDigest, errorsToDm, HELP, closestCommand, helpFor, desktopWhat, logWord, shCmd, replayNote, toSomeoneElse, asideBlock, REBASE_PROMPT, operatorNext, fileRefs, distinctFiles, maskUpload, slackArgs, LOST_REPLY, mediaKind, mediaUpload, PAUSE_ASK } from './render.js';
 
 const { App } = bolt;
 installErrorLog(ctl.errorsPush);
@@ -262,7 +263,7 @@ async function onMention({ event, body, client }) {
   const prDone = ['MERGED', 'CLOSED'].includes(cur?.pr_seen?.state);
   const prOpen = cur?.state === 'pr_open' && !prDone;
   // A !stack pick of another team starts a new session: the old one's repos are another team's.
-  const sameTeam = choice?.user !== event.user || choice.profile === (cur?.profile || 'fxa');
+  const sameTeam = choice?.user !== event.user || choice.profile === (cur?.profile || defaultTeam());
   const resume_from = sameTeam && cur && !prDone && (['stopped', 'failed', 'paused'].includes(cur.state) || prOpen) ? cur.key : undefined;
   // Someone else's tag must not take the session over: the message handler resumes it for the owner.
   if (resume_from && event.user !== cur.owner) {
@@ -296,7 +297,7 @@ async function onMention({ event, body, client }) {
     blocks: startCard(key, prompt, START_DELAY_S, Boolean(resume_from), runtime, CODEX) }).catch((e) => { pending.delete(key); throw e; }) : {};
   // The team, read once: its card, its repo aliases, and for a plain tag the repos the task names (namedRepos).
   // FxA's read runs beside the thread read below, so a tag there waits no longer.
-  const team = prof.profile || 'fxa', picked = choice?.user === event.user, task = prompt;
+  const team = prof.profile || defaultTeam(), picked = choice?.user === event.user, task = prompt;
   const infoP = resume_from ? null : ctl.profileInfo(team).catch((e) => { console.error('profile_show', team, e.message); return null; });
   // A team card, and the repos the session starts with: the pick's, else the defaults plus the named ones.
   const withTeam = async (info, card) => {
@@ -309,7 +310,7 @@ async function onMention({ event, body, client }) {
     if (pending.has(key)) pending.set(key, { ...pending.get(key), ...(repos ? { repos } : {}), ...(Object.keys(aliases).length ? { aliases } : {}) });
   };
   // Another team's session: say which repos it can touch, and how, before it starts.
-  if (prof.profile && prof.profile !== 'fxa' && !resume_from) {
+  if (!isDefaultTeam(prof.profile) && !resume_from) {
     const info = await infoP;
     await withTeam(info, true);
     // Fail closed: with no answer, the session shows no PR buttons; the controller refuses a read-only push anyway.
@@ -320,7 +321,7 @@ async function onMention({ event, body, client }) {
   const earlier = [], full = {};
   if (event.thread_ts) prompt += await threadContext(client, { ...event, user: pending.get(key)?.owner ?? event.user }, { withBot: cur?.state === 'answered', files: earlier, full });
   if (!pending.has(key)) return;
-  if (infoP && !(prof.profile && prof.profile !== 'fxa')) { const info = await infoP; if (pending.has(key)) await withTeam(info, false); }
+  if (infoP && isDefaultTeam(prof.profile)) { const info = await infoP; if (pending.has(key)) await withTeam(info, false); }
   if (!pending.has(key)) return;
   // Files posted earlier in the thread ship with the boot too, beside the tag's own; so does the whole thread.
   if (earlier.length) pending.set(key, { ...pending.get(key), held_files: [...earlier, ...pending.get(key).held_files] });
@@ -337,7 +338,7 @@ async function begin(key, client) {
   // route: the person's own words. A tap's prompt quotes the agent's question, whose options
   // ("Fix both bugs with tests") must not send "File a Jira ticket" to a sandbox.
   // Quick answers know only FxA: another profile goes straight to its sandbox.
-  if (quickFirst(p.route ?? p.prompt, { resuming: Boolean(p.resume_from), runtime: p.runtime, on: QUICK && !p.own_files && !p.checkout && !p.repos && (!p.profile || p.profile === 'fxa') })) {
+  if (quickFirst(p.route ?? p.prompt, { resuming: Boolean(p.resume_from), runtime: p.runtime, on: QUICK && !p.own_files && !p.checkout && !p.repos && isDefaultTeam(p.profile) })) {
     const r = await quick(key, p, client);
     // Answered without a session: what came in during the look is a follow-up, as a reply after it would be.
     if (r === 'answered') {
@@ -375,7 +376,7 @@ async function begin(key, client) {
   if (rest.private === undefined) {
     // A moved PR whose old session left the map: its team comes from find-pr (rest.resumed_profile).
     const prof = rest.profile ?? pr.resumed_profile ?? rest.resumed_profile;
-    rest.private = from?.private ?? (prof && prof !== 'fxa' ? await ctl.profileInfo(prof).then((i) => i.private !== false).catch(() => true) : false);
+    rest.private = from?.private ?? (!isDefaultTeam(prof) ? await ctl.profileInfo(prof).then((i) => i.private !== false).catch(() => true) : false);
   }
   // A team with a private repo runs only in a private channel: its replies hold its code, not only its diffs.
   const refusal = rest.private && await codeRefusal({ private: true, channel: rest.channel }, client, START_PRIVATE);
@@ -1172,7 +1173,7 @@ async function checkout(s, p, text, m, client, note, teams) {
   }
   // A PR no session made: the team that has its repo, FxA first for FxA's PRs.
   const has = (t) => (t.repos ?? []).some((r) => r.role === 'work' && r.slug.toLowerCase() === p.slug.toLowerCase());
-  const team = teams.find((t) => t.profile === 'fxa' && has(t)) ?? teams.find(has);
+  const team = teams.find((t) => t.profile === defaultTeam() && has(t)) ?? teams.find(has);
   if (!team) { await note(`None of your teams has \`${p.slug}\`.`); return; }
   const slug = team.repos.find((r) => r.slug.toLowerCase() === p.slug.toLowerCase()).slug;
   const repos = (team.defaults ?? []).length ? [...new Set([...(team.defaults ?? []), slug])] : undefined;
@@ -1240,7 +1241,7 @@ async function bang(s, text, m, client) {
   if (cmd === 'stack') { await stackCmd(s, text, m, client, note); return; }
   if (cmd === 'help' || !s) {
     if (cmd === 'status' && !s) { await note(await statusList(client, m.channel)); return; }
-    await note(`${s ? '' : 'There is no session in this thread. Tag me with a task to start one.\n\n'}${HELP}`);
+    await note(`${s ? '' : 'There is no session in this thread. Tag me with a task to start one.\n\n'}${helpFor(s && sessionTeam(s, fresh))}`);
     return;
   }
   // Only while the session runs and no turn is open: Open PR and Push branch
@@ -1384,7 +1385,7 @@ async function bang(s, text, m, client) {
     await note(cmd === 'mute' ? 'Muted. I keep working but stop posting here. `!unmute` to hear from me again.' : 'Unmuted.');
   } else {
     const guess = closestCommand(cmd);
-    await note(guess ? `I don't know \`!${cmd}\`. Did you mean \`!${guess}\`? \`!help\` lists them all.` : `I don't know \`!${cmd}\`.\n\n${HELP}`);
+    await note(guess ? `I don't know \`!${cmd}\`. Did you mean \`!${guess}\`? \`!help\` lists them all.` : `I don't know \`!${cmd}\`.\n\n${helpFor(sessionTeam(s, fresh))}`);
   }
 }
 
@@ -1443,7 +1444,7 @@ async function desktopFor(s, client, note) {
   const cur = fresh(s.key);
   if (ENDED.includes(cur.state)) { await note('The sandbox is paused. Reply here to pick it up, then `!desktop`.'); return; }
   if (['queued', 'starting'].includes(cur.state)) { await note('The sandbox is still starting. Try `!desktop` again in a minute.'); return; }
-  const what = 'Firefox against the running stack, and the repo read-only';
+  const what = desktopWhat(sessionTeam(s, fresh));
   if (!process.env.DESKTOP_GATEWAY) {
     // The dashboard opens the tunnel, so the link works only where it runs.
     const base = process.env.DASHBOARD_URL || 'http://localhost:8787';
@@ -2310,11 +2311,12 @@ async function statusList(client, channel) {
 // Work Object cards (WORK_OBJECTS=1, with the app's Work Object Previews on): a watch
 // link or an FXA Jira link posted in an allowed channel unfurls as a card.
 const WORK_OBJECTS = process.env.WORK_OBJECTS === '1';
-const LINK_HOSTS = { gateway: process.env.DESKTOP_GATEWAY, jira: process.env.JIRA_URL || 'https://mozilla-hub.atlassian.net',
-  sentry: process.env.SENTRY_URL || 'https://mozilla.sentry.io', github: process.env.GITHUB_REPO || 'mozilla/fxa' };
-async function cardPayload(link) {
+const LINK_HOSTS = { gateway: process.env.DESKTOP_GATEWAY, jira: JIRA_URL, sentry: SENTRY_URL, github: DEFAULT_REPO };
+async function cardPayload(link, channel, client) {
   if (link.kind === 'watch') return unfurl.watchPayload(link, sessions.get(link.channel, link.ts));
   if (link.kind === 'pr') {
+    // A team's repo can be private, and the index does not say: its PR card shows only in a private channel.
+    if (link.repo !== DEFAULT_REPO && !(await codeAllowed({ private: true, channel }, client))) return null;
     const pr = await ctl.prCard(`https://github.com/${link.repo}/pull/${link.number}`);
     return pr ? unfurl.prPayload(pr) : null;
   }
@@ -2331,7 +2333,7 @@ app.event('link_shared', async ({ event, client }) => {
   if (!WORK_OBJECTS) return;
   const links = unfurl.visibleLinks(event.channel, event.user, unfurl.parseLinks((event.links ?? []).map((l) => l.url), LINK_HOSTS), allowed);
   const entities = [];
-  for (const link of links) { const p = await cardPayload(link); if (p) entities.push(unfurl.entity(link, p)); }
+  for (const link of links) { const p = await cardPayload(link, event.channel, client); if (p) entities.push(unfurl.entity(link, p)); }
   if (!entities.length) return;
   const where = event.unfurl_id ? { unfurl_id: event.unfurl_id, source: event.source } : { channel: event.channel, ts: event.message_ts };
   await client.apiCall('chat.unfurl', { ...where, metadata: JSON.stringify({ entities }) })
@@ -2340,7 +2342,7 @@ app.event('link_shared', async ({ event, client }) => {
 app.event('entity_details_requested', async ({ event, client }) => {
   if (!WORK_OBJECTS) return;
   const [link] = unfurl.visibleLinks(event.channel, event.user, unfurl.parseLinks([event.app_unfurl_url ?? event.entity_url], LINK_HOSTS), allowed);
-  const payload = link && await cardPayload(link);
+  const payload = link && await cardPayload(link, event.channel, client);
   const body = payload ? { metadata: JSON.stringify({ entity_type: unfurl.entity(link, payload).entity_type, entity_payload: payload }) }
     : { error: JSON.stringify({ status: 'custom_partial_view', custom_title: 'Not available', custom_message: 'This item cannot be shown here.' }) };
   await client.apiCall('entity.presentDetails', { trigger_id: event.trigger_id, ...body })
@@ -2591,7 +2593,7 @@ async function pollOne(key) {
       // pr: once a PR is open the row says Update PR, also when the controller's event lacks it.
       // A private team's comment body goes only to a private channel; its card then offers only Deny.
       const hide = ev.type === 'confirm' && ev.body && Boolean(await codeRefusal(fresh(key) ?? s, app.client));
-      const msg = render(s.key, { ...ev, ...(hide ? { body: '', hidden: true } : {}), desktop: Boolean(process.env.DESKTOP_GATEWAY), read_only: Boolean(s.read_only), pr: ev.pr || (prOpenFor(fresh(key)) ? fresh(key).pr_url : undefined) });
+      const msg = render(s.key, { ...ev, ...(hide ? { body: '', hidden: true } : {}), desktop: Boolean(process.env.DESKTOP_GATEWAY), team: sessionTeam(s, fresh), read_only: Boolean(s.read_only), pr: ev.pr || (prOpenFor(fresh(key)) ? fresh(key).pr_url : undefined) });
       // A session resumed by Open PR or Push, or an automatic round, ships after the turn closes.
       const ship = () => {
         const tw = i === endAt && fresh(key)?.then_wrap;
@@ -2756,7 +2758,7 @@ async function followPrs() {
       const endByStop = !s.repo && ['active', 'pr_open'].includes(s.state) && sessions.get(s.channel, s.thread_ts)?.key === s.key;
       // A new message only where a person must act: a button (fix, rebase, mark ready) or the
       // day-old review reminder. The rest (CI, approvals, merge) is edited into the PR's card.
-      for (let item of [...prChanges(s.pr_seen, cur, { ciByRound, endByStop, jiraOffer: process.env.JIRA_OFFER === '1' }).filter((x) => typeof x !== 'string'), ...(nudge ? [nudge] : [])]) {
+      for (let item of [...prChanges(s.pr_seen, cur, { ciByRound, endByStop, jiraOffer: process.env.JIRA_OFFER === '1', project: teamProject(sessionTeam(s, fresh)) }).filter((x) => typeof x !== 'string'), ...(nudge ? [nudge] : [])]) {
         // A person's review: its comments in the note. None read (gh failed): the short note.
         if (item.login) {
           const cs = await ctl.reviewComments(s.key, item.login, s.repo);
@@ -2857,13 +2859,12 @@ ownerAction('create_jira', async (s, client, action, body) => {
   await tapped(client, s, body, 'Creating a Jira ticket');
   const key = await ctl.createJira(s.key, valueRepo(action.value));
   sessions.patch(s.key, { jira: key });
-  const url = process.env.JIRA_URL ? `${process.env.JIRA_URL}/browse/${key}` : '';
+  const base = teamSite(key) || process.env.JIRA_URL, url = base ? `${base}/browse/${key}` : '';
   await client.chat.postMessage({ channel: s.channel, thread_ts: s.thread_ts,
     text: `Created ${url ? `<${url}|${key}>` : key} from the PR, and added it to the PR body.` });
 });
 // Jira drafts (the controller's FXA_JIRA_DRAFTS). A clear request in a person's own words ("file a ticket")
 // files the agent's draft at once, as them, with Undo; any other draft waits on its card for a tap.
-const JIRA_URL = process.env.JIRA_URL || 'https://mozilla-hub.atlassian.net';
 // The thread's Jira key: the key of its first draft. Every later look or session keeps its tickets under it.
 const jk = (s) => s.jira_key ?? s.key;
 const jiraAsks = new Map(); // "<channel>:<thread>" → {by, at}; lost on a restart, which only means a card
