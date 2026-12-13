@@ -26,7 +26,7 @@ export function resolveProfile({ text, channel, user, env = process.env }) {
     profile = key ? jira.get(key[1]) : channels.get(channel);
   }
   // The text too: a !stack pick in the thread can override the refusal (onMention).
-  if (profile && !mayStart(profile, user, env)) return { error: `You can't start a ${profile} session: you are not on that team, or the team is not active.`, text };
+  if (profile && !mayStart(profile, user, env)) return { error: `You can't start a ${profile} session: you are not on that team, or the team is not active.${askAdmins(profile, env)}`, text };
   return { profile, text };
 }
 
@@ -37,6 +37,14 @@ export function teamPeople(profile, env = process.env) {
   if (t) return { admins: t.admins, prUsers: t.prUsers };
   const ids = (v) => (pairs(v).get(profile) || '').split('+').filter((x) => /^[UW][A-Z0-9]{6,}$/.test(x));
   return { admins: ids(env.PROFILE_ADMINS), prUsers: ids(env.PROFILE_PR_USERS) };
+}
+// The next step for a person an active record team refuses: its admins (3 at most) and where they add people.
+export function askAdmins(profile, env = process.env) {
+  const t = teamIndex(env)[profile];
+  if (t?.status !== 'active' || !t.admins.length) return '';
+  const base = env.DESKTOP_GATEWAY || env.DASHBOARD_URL;
+  const page = base ? `<${base.replace(/\/+$/, '')}/#teams/${profile}/settings|Settings page>` : 'Settings page';
+  return ` A team admin (${t.admins.slice(0, 3).map((u) => `<@${u}>`).join(', ')}) adds people on the team's ${page} in the dashboard.`;
 }
 // An admin can take over any control in the team's threads.
 export const isAdmin = (profile, user, env = process.env) => teamPeople(profile, env).admins.includes(user);

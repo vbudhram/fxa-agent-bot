@@ -47,3 +47,7 @@ export function teamIndex(env = process.env, fs = { statSync, readFileSync }) {
 // The automatic fix rounds a team's PR gets: pr.review_rounds, 2 for a team with no record.
 export const reviewRounds = (profile, env = process.env) => teamIndex(env)[profile || 'fxa']?.reviewRounds ?? 2;
 export const teamChannels = (env = process.env) => Object.values(teamIndex(env)).filter((t) => t.status === 'active').flatMap((t) => t.channels);
+// A person an active record lists counts as on ALLOWED_USERS: a team admin adds people with no restart.
+export const teamMember = (user, env = process.env) => Object.values(teamIndex(env)).some((t) => t.status === 'active' && [...t.users, ...t.admins, ...t.prUsers].includes(user));
+// The active record team that binds a channel.
+export const channelTeam = (channel, env = process.env) => Object.entries(teamIndex(env)).find(([, t]) => t.status === 'active' && t.channels.includes(channel))?.[0];

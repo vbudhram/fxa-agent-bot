@@ -13,8 +13,8 @@ import * as live from './live.js';
 import { statusMessage } from './status.js';
 import { pollEvery, reachable, missed, replayMark, replayable, mediaDue, mediaSettled } from './poll.js';
 import * as unfurl from './unfurl.js';
-import { resolveProfile, mayStart, isAdmin, mayOpenPr } from './profile.js';
-import { teamChannels, reviewRounds } from './teams.js';
+import { resolveProfile, mayStart, isAdmin, mayOpenPr, askAdmins } from './profile.js';
+import { teamChannels, reviewRounds, teamMember, channelTeam } from './teams.js';
 import { ROUTINES_ENV, TICK_MS, NO_CHANNEL, inFlightGuard, muted, mutedReply, pollChannels, pollUsers } from './routines.js';
 import { ingest } from './db.js';
 import { parseStack, linkedWork, teamAlias, stackHelp, teamsFor, pickerRefusal, stackTeamCard, stackRepoCard, stackRepos, valueRepo, prView, prPatch, followTargets, carryPrs,
@@ -103,7 +103,9 @@ const fromBot = (m) => Boolean(m?.bot_id) && !(process.env.DRIVER_APP_ID && m.ap
 // A team record's channels count as allowed ones: a new team's channel needs no restart.
 const inChannels = (channel) => CHANNELS.includes(channel) || teamChannels().includes(channel);
 const unwatchedSaid = new Set(); // channel:thread where the not-watched reply went, once each
-const allowed = (channel, user) => inChannels(channel) && (USERS.includes('*') || USERS.includes(user)) && gateAllows(GATES, gateMembers, channel, user);
+const listed = (user) => USERS.includes('*') || USERS.includes(user) || teamMember(user);
+const allowed = (channel, user) => inChannels(channel) && listed(user) && gateAllows(GATES, gateMembers, channel, user);
+const notListed = (channel) => `Sorry, you're not on the list of people who can use the agent here.${askAdmins(channelTeam(channel))}`;
 // The session's owner, or someone on its team: only they may steer, answer, interrupt or resume it. The channel gate
 // alone let a person allowed in the channel but not on a gated team drive that team's repos and secrets.
 // A routine run has no person on it: nobody steers, answers, interrupts or resumes it (D24).
@@ -200,16 +202,16 @@ async function onMention({ event, body, client }) {
   if (!allowed(event.channel, event.user)) {
     // A channel the bot does not watch: one short reply per thread to a person it would serve, and a log line,
     // so a channel that dropped out of ALLOWED_CHANNELS is not a silent bot. Nothing starts.
-    if (!inChannels(event.channel) && (USERS.includes('*') || USERS.includes(event.user))) {
+    if (!inChannels(event.channel) && listed(event.user)) {
       console.log('channel_not_watched', event.channel);
       const t = `${event.channel}:${event.thread_ts || event.ts}`;
       if (!unwatchedSaid.has(t)) { unwatchedSaid.add(t); if (unwatchedSaid.size > 500) unwatchedSaid.delete(unwatchedSaid.values().next().value); await client.chat.postEphemeral({ channel: event.channel, user: event.user, thread_ts: event.thread_ts,
-        text: "I don't work in this channel yet. Ask an admin to add it." }).catch(() => {}); }
+        text: "I do not work in this channel yet. A team admin adds the channel on the team's Settings page in the dashboard." }).catch(() => {}); }
       return;
     }
     const runs = event.thread_ts && sessions.get(event.channel, event.thread_ts)?.owner;
     if (inChannels(event.channel)) await client.chat.postEphemeral({ channel: event.channel, user: event.user, thread_ts: event.thread_ts,
-      text: `Sorry, you're not on the list of people who can use the agent here.${runs ? ` <@${runs}> runs this session: ask them.` : ''}` }).catch(() => {});
+      text: `${notListed(event.channel)}${runs ? ` <@${runs}> runs this session: ask them.` : ''}` }).catch(() => {});
     return;
   }
   const thread = event.thread_ts || event.ts;
@@ -1229,7 +1231,7 @@ async function bang(s, text, m, client) {
   text = teamAlias(text);
   let cmd = text.slice(1).split(/\s+/)[0].toLowerCase();
   const note = (t) => client.chat.postEphemeral({ channel: m.channel, thread_ts: m.thread_ts, user: m.user, text: t }).catch((e) => console.error('note', e.data?.error ?? e.message));
-  if (!allowed(m.channel, m.user)) { await note("Sorry, you're not on the list of people who can use the agent here."); return; }
+  if (!allowed(m.channel, m.user)) { await note(notListed(m.channel)); return; }
   if (m.replay) { await note(replayNote(cmd)); return; }
   // Mute goes as far as steering does: anyone allowed, or only the owner under STEER=owner.
   const steerOnly = () => { if (s && !boss(s, m.user) && (!STEER_ANYONE || !onTeam(s, m.user))) { note(`Only <@${s.owner}> can do that in this session.`); return true; } return false; };

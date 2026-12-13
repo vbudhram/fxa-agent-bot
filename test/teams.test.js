@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { teamIndex, teamChannels, reviewRounds } from '../src/teams.js';
-import { mayStart, resolveProfile } from '../src/profile.js';
+import { teamIndex, teamChannels, reviewRounds, teamMember, channelTeam } from '../src/teams.js';
+import { mayStart, resolveProfile, askAdmins } from '../src/profile.js';
 import { teamsFor } from '../src/stack.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'teams-test-'));
@@ -96,6 +96,46 @@ test('the !team picker offers a record team to its users only', () => {
 test("only active teams' channels count as allowed channels", () => {
   write({ rusty: rusty(), off: rusty({ status: 'disabled', access: { channels: ['C0OFF001'] } }) });
   assert.deepEqual(teamChannels(env), ['C0RUSTY1']);
+});
+
+test('a person an active record lists passes the user list; a draft, a disabled or an open record adds nobody', () => {
+  const people = { access: { users: ['U0RUSTY1'] }, admins: ['U0ADMIN1'], pr_users: ['U0PRUSE1'] };
+  write({ rusty: rusty(people) });
+  assert.deepEqual(['U0RUSTY1', 'U0ADMIN1', 'U0PRUSE1', 'U0OTHER1'].map((u) => teamMember(u, env)), [true, true, true, false]);
+  // No restart: the next read sees a person the admin added, and one the admin removed.
+  write({ rusty: rusty({ ...people, access: { users: ['U0NEW001'] } }) });
+  assert.deepEqual(['U0NEW001', 'U0RUSTY1'].map((u) => teamMember(u, env)), [true, false]);
+  for (const status of ['draft', 'disabled']) {
+    write({ rusty: rusty({ ...people, status }) });
+    assert.deepEqual(['U0RUSTY1', 'U0ADMIN1', 'U0PRUSE1'].map((u) => teamMember(u, { ...env, ROUTINES_ENV: 'dev' })), [false, false, false], status);
+  }
+  write({ rusty: rusty({ access: { open: true } }) });
+  assert.equal(teamMember('U0OTHER1', env), false, 'an open team does not open the bot to everyone');
+});
+
+test('a refusal names the admins of an active team, 3 at most, and where they add people', () => {
+  write({ rusty: rusty({ admins: ['U0ADMIN1', 'U0ADMIN2', 'U0ADMIN3', 'U0ADMIN4'] }) });
+  const e = resolveProfile({ text: 'hi', channel: 'C0RUSTY1', user: 'U0OTHER1', env }).error;
+  assert.match(e, /^You can't start a rusty session: .* A team admin \(<@U0ADMIN1>, <@U0ADMIN2>, <@U0ADMIN3>\) adds people on the team's Settings page in the dashboard\.$/);
+  assert.doesNotMatch(e, /U0ADMIN4|@example\.com|https?:/);
+  assert.equal(channelTeam('C0RUSTY1', env), 'rusty');
+  assert.match(askAdmins('rusty', { ...env, DASHBOARD_URL: 'https://dash.example.com/' }), /<https:\/\/dash\.example\.com\/#teams\/rusty\/settings\|Settings page>/);
+});
+
+test('a refusal keeps the old text for a team with no admins, a team that is not active, and a team with no record', () => {
+  const old = /^You can't start a \S+ session: you are not on that team, or the team is not active\.$/;
+  write({ rusty: rusty(), off: rusty({ status: 'disabled', admins: ['U0ADMIN1'], access: { channels: ['C0OFF001'] } }) });
+  assert.match(resolveProfile({ text: 'hi', channel: 'C0RUSTY1', user: 'U0OTHER1', env }).error, old);
+  assert.match(resolveProfile({ text: 'profile:off hi', user: 'U0OTHER1', env }).error, old);
+  assert.match(resolveProfile({ text: 'profile:norecord hi', user: 'U0OTHER1', env: { ...env, PROFILE_ADMINS: 'norecord:U0ADMIN1' } }).error, old);
+  assert.equal(channelTeam('C0OFF001', env), undefined);
+});
+
+test("app.js lets a record's people past ALLOWED_USERS on each check, and keeps the channel and gate checks", async () => {
+  const { readFileSync } = await import('node:fs');
+  const app = readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
+  assert.match(app, /const listed = \(user\) => USERS\.includes\('\*'\) \|\| USERS\.includes\(user\) \|\| teamMember\(user\);/);
+  assert.match(app, /const allowed = \(channel, user\) => inChannels\(channel\) && listed\(user\) && gateAllows\(GATES, gateMembers, channel, user\);/);
 });
 
 test('a record team carries its admins and PR users to isAdmin and mayOpenPr', async () => {
