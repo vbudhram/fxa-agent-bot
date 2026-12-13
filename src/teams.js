@@ -80,5 +80,8 @@ export const jiraLink = (key, env = process.env) => { const s = jiraSite(key, en
 export const teamSites = (env = process.env) => active(env).map((t) => t.site).filter(Boolean);
 // The repos of the active record teams: a PR link in one gets a card, as one in the default repo does.
 export const teamRepos = (env = process.env) => [...new Set(active(env).flatMap((t) => t.repos))];
+// The active team that has a repo: the default team when it lists it, else the first that does; undefined for none.
+export const repoTeam = (repo, env = process.env) => { const has = Object.entries(teamIndex(env)).filter(([, t]) => t.status === 'active' && t.repos.includes(repo)).map(([n]) => n);
+  return has.includes(defaultTeam(env)) ? defaultTeam(env) : has[0]; };
 // The Jira project a team's tickets go to: its record's, FXA for the default team, '' when the bot cannot tell.
 export const teamProject = (profile, env = process.env) => teamIndex(env)[profile || defaultTeam(env)]?.jira || (isDefaultTeam(profile, env) ? 'FXA' : '');

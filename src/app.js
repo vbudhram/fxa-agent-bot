@@ -14,7 +14,7 @@ import { statusMessage } from './status.js';
 import { pollEvery, reachable, missed, replayMark, replayable, mediaDue, mediaSettled } from './poll.js';
 import * as unfurl from './unfurl.js';
 import { resolveProfile, mayStart, isAdmin, mayOpenPr, askAdmins, defaultTeam } from './profile.js';
-import { teamChannels, reviewRounds, teamMember, channelTeam, isDefaultTeam, teamProject, teamSite } from './teams.js';
+import { teamChannels, reviewRounds, teamMember, channelTeam, isDefaultTeam, teamProject, teamSite, repoTeam } from './teams.js';
 import { JIRA_URL, SENTRY_URL, DEFAULT_REPO } from './operator.js';
 import { ROUTINES_ENV, TICK_MS, NO_CHANNEL, inFlightGuard, muted, mutedReply, pollChannels, pollUsers } from './routines.js';
 import { ingest } from './db.js';
@@ -2317,7 +2317,7 @@ async function cardPayload(link, channel, client) {
   if (link.kind === 'pr') {
     // A team's repo can be private, and the index does not say: its PR card shows only in a private channel.
     if (link.repo !== DEFAULT_REPO && !(await codeAllowed({ private: true, channel }, client))) return null;
-    const pr = await ctl.prCard(`https://github.com/${link.repo}/pull/${link.number}`);
+    const pr = await ctl.prCard(`https://github.com/${link.repo}/pull/${link.number}`, repoTeam(link.repo));
     return pr ? unfurl.prPayload(pr) : null;
   }
   if (link.kind === 'sentry') {

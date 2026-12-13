@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 
 // A bot that serves FxA and one more team, "rusty": its own Jira project, Jira site and repos.
 const file = join(mkdtempSync(join(tmpdir(), 'multi-team-')), 'index.json');
@@ -173,4 +173,26 @@ test('a draft record does not take a route from an env entry', async () => {
   const env = { FXA_TEAMS_DIR: dir, PROFILE_CHANNELS: 'C0ABC0009:monitor', PROFILE_JIRA: 'MNTOR:monitor', PROFILE_OPEN: 'monitor', ALLOWED_USERS: '*' };
   assert.equal(resolveProfile({ text: 'hello', channel: 'C0ABC0009', user: 'U0ABC0001', env }).profile, 'monitor');
   assert.equal(resolveProfile({ text: 'fix MNTOR-1', channel: 'C0ABC0000', user: 'U0ABC0001', env }).profile, 'monitor');
+});
+
+test('a PR card names the team whose repo the PR is in, the default team first', async () => {
+  assert.equal(T.repoTeam('example/rusty', env), 'rusty');
+  assert.equal(T.repoTeam('example/off', env), undefined, 'a team that is not active');
+  assert.equal(T.repoTeam('example/none', env), undefined);
+  const two = join(dirname(file), 'two.json');
+  writeFileSync(two, JSON.stringify({ schema: 1, teams: { aaa: team({ repos: ['mozilla/fxa'] }), fxa: team({ repos: ['mozilla/fxa'] }) } }));
+  assert.equal(T.repoTeam('mozilla/fxa', { FXA_TEAMS_INDEX: two }), 'fxa', 'another team can list the repo too');
+});
+
+test('prCard runs pr-card with the team, and without one for the default repo of a bot with no record', async () => {
+  const dir = dirname(file), stub = join(dir, 'ctl');
+  writeFileSync(stub, `#!/bin/bash\nprintf '%s\\n' "$*" > "${dir}/args"; echo '{"number":7}'\n`);
+  chmodSync(stub, 0o755);
+  process.env.FXA_CTL = stub;
+  const ctl = await import('../src/ctl.js?prcard');
+  const args = () => readFileSync(join(dir, 'args'), 'utf8').trim();
+  assert.deepEqual(await ctl.prCard('https://github.com/example/rusty/pull/7', 'rusty'), { number: 7 });
+  assert.equal(args(), '--backend gce --pipeline rusty pr-card https://github.com/example/rusty/pull/7');
+  await ctl.prCard('https://github.com/mozilla/fxa/pull/7', undefined);
+  assert.equal(args(), '--backend gce pr-card https://github.com/mozilla/fxa/pull/7');
 });
