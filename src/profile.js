@@ -26,7 +26,7 @@ export function resolveProfile({ text, channel, user, env = process.env }) {
     profile = key ? jira.get(key[1]) : channels.get(channel);
   }
   // The text too: a !stack pick in the thread can override the refusal (onMention).
-  if (profile && !mayStart(profile, user, env)) return { error: `You can't start a ${profile} session: you are not on that team, or the team is not active.${askAdmins(profile, env)}`, text };
+  if (!mayStart(profile || 'fxa', user, env)) return { error: `You can't start a ${profile || 'fxa'} session: you are not on that team, or the team is not active.${askAdmins(profile, env)}`, text };
   return { profile, text };
 }
 
@@ -58,7 +58,8 @@ export function mayOpenPr(profile, user, env = process.env) {
 // env entry left from before the move cannot reopen a draft, disabled or gated team; a team with no
 // record by PROFILE_OPEN (everyone allowed here) or PROFILE_USERS. The !stack picker (teamsFor) uses it too.
 export function mayStart(profile, user, env = process.env) {
-  if (profile === 'fxa') return true;
+  // FxA stays behind ALLOWED_USERS: a person only another team lists gets that team, not FxA.
+  if (profile === 'fxa') { const u = (env.ALLOWED_USERS || '').split(',').map((x) => x.trim()); return u.includes('*') || u.includes(user); }
   const t = teamIndex(env)[profile];
   // On the dev bot, a team admin can try a draft before it goes live.
   if (t?.status === 'draft' && env.ROUTINES_ENV === 'dev') return t.admins.includes(user);

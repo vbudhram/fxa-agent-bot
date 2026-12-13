@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveProfile } from '../src/profile.js';
 
-const env = { FXA_TEAMS_INDEX: '/nonexistent/index.json', PROFILE_USERS: 'monitor:UMON+UBOTH', PROFILE_JIRA: 'MNTOR:monitor', PROFILE_CHANNELS: 'CMON:monitor' };
+const env = { ALLOWED_USERS: '*', FXA_TEAMS_INDEX: '/nonexistent/index.json', PROFILE_USERS: 'monitor:UMON+UBOTH', PROFILE_JIRA: 'MNTOR:monitor', PROFILE_CHANNELS: 'CMON:monitor' };
 const r = (text, channel = 'CFXA', user = 'UMON') => resolveProfile({ text, channel, user, env });
 
 test('the flag picks the profile and leaves the request', () => {
@@ -35,7 +35,7 @@ test('fxa needs no listing, and a bad name is refused', () => {
 });
 
 test('PROFILE_OPEN: an open team needs no PROFILE_USERS entry', () => {
-  const env = { FXA_TEAMS_INDEX: '/nonexistent/index.json', PROFILE_OPEN: 'pyfxa-team', PROFILE_USERS: 'monitor:U1' };
+  const env = { ALLOWED_USERS: '*', FXA_TEAMS_INDEX: '/nonexistent/index.json', PROFILE_OPEN: 'pyfxa-team', PROFILE_USERS: 'monitor:U1' };
   assert.equal(resolveProfile({ text: 'profile:pyfxa-team fix it', user: 'U9', env }).profile, 'pyfxa-team');
   assert.match(resolveProfile({ text: 'profile:monitor fix it', user: 'U9', env }).error, /can't start/);
 });
@@ -59,7 +59,7 @@ test('a team that takes secret tickets does not claim its Jira project as a pref
   const index = join(dir, 'index.json');
   writeFileSync(index, JSON.stringify({ schema: 1, teams: { 'fxa-private': { label: 'FxA Private', status: 'active', jira: 'FXA', secret: true, access: { users: ['U0SECRET1'] } },
     rusty: { status: 'active', jira: 'RUST', access: { users: ['U0SECRET1'] } } } }));
-  const env = { FXA_TEAMS_INDEX: index };
+  const env = { ALLOWED_USERS: '*', FXA_TEAMS_INDEX: index };
   const other = resolveProfile({ text: 'fix FXA-12345 please', channel: 'C0PUBLIC1', user: 'U0OTHER01', env });
   assert.equal(other.error, undefined);
   assert.notEqual(other.profile, 'fxa-private');

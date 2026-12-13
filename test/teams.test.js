@@ -9,7 +9,7 @@ import { teamsFor } from '../src/stack.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'teams-test-'));
 const file = join(dir, 'index.json');
-const env = { FXA_TEAMS_INDEX: file, PROFILE_OPEN: '', PROFILE_USERS: '', PROFILE_JIRA: 'MNTOR:monitor', PROFILE_CHANNELS: '' };
+const env = { ALLOWED_USERS: '*', FXA_TEAMS_INDEX: file, PROFILE_OPEN: '', PROFILE_USERS: '', PROFILE_JIRA: 'MNTOR:monitor', PROFILE_CHANNELS: '' };
 let tick = 1;
 // Each write gets a later mtime, as a real rewrite would, so the reader sees the change.
 const write = (teams) => { writeFileSync(file, typeof teams === 'string' ? teams : JSON.stringify({ schema: 1, teams })); utimesSync(file, tick, tick); tick += 1; };
@@ -174,4 +174,11 @@ test("app.js reads a session's review rounds from its team, also after a resume 
   const calls = app.match(/reviewRounds\([^)]*\)\)?/g) ?? [];
   assert.ok(calls.length >= 2);
   for (const c of calls) assert.match(c, /^reviewRounds\(sessionTeam\(s, fresh\)\)/, c);
+});
+
+test('a person only a team lists gets that team, never FxA', () => {
+  const gated = { ...env, ALLOWED_USERS: 'U0FXA001' };
+  assert.equal(mayStart('fxa', 'U0FXA001', gated), true);
+  assert.equal(mayStart('fxa', 'U0RUSTY1', gated), false);
+  assert.match(resolveProfile({ text: 'fix it', channel: 'C0NONE01', user: 'U0RUSTY1', env: gated }).error, /can't start a fxa session/);
 });
