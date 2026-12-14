@@ -1,0 +1,6 @@
+{"sessions": [{"turns": [{"steps": ["Reading packages/fxa-auth-server/lib/routes/account.ts"], "diff": [],
+  "events": [
+    {"type": "turn_end", "status": "needs-input", "text": "I'm waiting for the three finders to report back."},
+    {"type": "turn_end", "status": "needs-input", "text": "Two of three finders reported."},
+    {"type": "turn_end", "status": "needs-input", "text": "Finding 1: the account route logs the session token. All three finders reported."}],
+  "end": {"status": "needs-input", "text": ""}}]}]}

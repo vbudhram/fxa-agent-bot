@@ -2556,11 +2556,13 @@ async function pollOne(key) {
       const what = tw === 'pr_auto' || (tw === 'pr' && prOpenFor(fresh(key), fresh(key).then_wrap_repo ?? undefined)) ? 'update the PR' : /push/.test(tw) ? 'push the branch' : 'open the PR';
       await say(s, `I hit an error, so I did not ${what}.${tw === 'pr_auto' ? '' : ' Tap the button again when you are ready.'}`).catch(() => {});
     }
+    // claude -p writes every turn end at once when its background subagents are done: a routine takes the last with text.
+    const lastWord = s.routine ? events.findLastIndex((e) => e.type === 'question' || (e.type === 'turn_end' && e.text?.trim())) : -1;
     // Each event posts on its own: ctl has already moved the cursor past this
     // batch, so a failed post is logged and skipped, never re-sent every 5 s.
     for (const [i, ev] of events.entries()) {
       // A routine run's events end the run; none posts as a turn (its report waits for ctl's scan).
-      if (s.routine) { await routineEvent(key, ev); continue; }
+      if (s.routine) { if (i >= lastWord || !['turn_end', 'question'].includes(ev.type)) await routineEvent(key, ev); continue; }
       // The PR outlives the session's state: the thread follows it from here.
       // A team stack's PR names its repo, and its follow state is that repo's (prPatch). pr_url at
       // the top too: "this thread has a PR" reads it.
