@@ -31,7 +31,7 @@ export const SAMPLES = {
     { key: 'k1', task: 'FXA-0000 recovery copy', state: 'working', minutes: 14, owner: 'U00000000', url: 'https://example.slack.com/archives/C0/p1' },
     { key: 'k2', task: 'Sentry 1A2', state: 'answered', minutes: 40, owner: 'U00000000', url: 'https://example.slack.com/archives/C0/p2' }] },
   end: { key: 'k1', reason: 'Idle for 30 minutes. The branch and PR stay.', minutes: 42, turns: 6, files: 2, added: 52, removed: 11, pr: { number: 12345, url: PR, state: 'draft' } },
-  bot: { name: 'fxa-agent', version: 'v2026.10.10', uptime: '3d', services: [
+  bot: { name: 'FxAgent', version: 'v2026.10.10', uptime: '3d', services: [
     { name: 'Slack bot', state: 'up' }, { name: 'Controller', state: 'up', note: '3 live sessions' },
     { name: 'MCP: grafana', state: 'down', note: 'proxy not running' }, { name: 'Pipeline timers', state: 'up', note: 'next run 10:00' }] },
 };

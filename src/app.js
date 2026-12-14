@@ -249,7 +249,7 @@ async function onMention({ event, body, client }) {
   if (cur && shipAskOf(cur, prompt, event.files)) return;
   if (cur?.stop_failed) {
     await client.chat.postEphemeral({ channel: event.channel, thread_ts, user: event.user,
-      text: 'The last session here did not stop cleanly. `@fxa-agent !stop` first, so its sandbox is not left running.' }).catch(() => {});
+      text: 'The last session here did not stop cleanly. `@FxAgent !stop` first, so its sandbox is not left running.' }).catch(() => {});
     return;
   }
   // Reserve the thread before any await: a second tag meanwhile would start a second session.
@@ -1170,7 +1170,7 @@ async function autoCheckout(w, text, event, client, cur) {
     const old = found && sessions.all().find((x) => x.key === found.key);
     const ok = found ? found.owner === m.user || adminOf(old, m.user) : teams.some((t) => has(t) && isAdmin(t.profile, m.user));
     if (!ok) {
-      if (!found) await note(`I start on the default branch. To work on ${url} and its branch instead, send \`@fxa-agent !team checkout ${url}\`.`);
+      if (!found) await note(`I start on the default branch. To work on ${url} and its branch instead, send \`@FxAgent !team checkout ${url}\`.`);
       return false;
     }
     // A checkout of a fork's PR is refused, and the refusal lost the request: start as usual, and tell the agent why.
@@ -1193,7 +1193,7 @@ const shipWhat = (s, repo) => (Array.isArray(repo) ? `Open ${repo.length} PRs` :
 // The repo's PR is open (not merged or closed): a push then is Update PR, never Push branch.
 const prOpenFor = (s, repo) => { const v = prView(s, repo); return Boolean(v?.pr_url && !v.pr_ended && !['MERGED', 'CLOSED'].includes(v.pr_seen?.state)); };
 
-// Bang commands, as in Claude Tag: @fxa-agent !status, !help, and so on. The
+// Bang commands, as in Claude Tag: @FxAgent !status, !help, and so on. The
 // ones that change the session are for its owner.
 async function bang(s, text, m, client) {
   text = teamAlias(text);
@@ -1364,8 +1364,8 @@ app.event('reaction_added', async ({ event, client }) => {
   sessions.patch(s.key, { muted: true, interrupted: true });
   const stopped = await ctl.interrupt(s.key).then(() => true, (e) => { console.error('interrupt', s.key, e.stderr || e.message); return false; });
   await client.chat.postEphemeral({ channel, thread_ts: s.thread_ts, user: event.user,
-    text: stopped ? 'Muted, and I stopped the current reply. `@fxa-agent !unmute` to hear from me again.'
-      : 'Muted. I could not stop the current reply, so it can still finish. `@fxa-agent !unmute` to hear from me again.' }).catch(() => {});
+    text: stopped ? 'Muted, and I stopped the current reply. `@FxAgent !unmute` to hear from me again.'
+      : 'Muted. I could not stop the current reply, so it can still finish. `@FxAgent !unmute` to hear from me again.' }).catch(() => {});
 });
 
 // A reply to a paused session continues it on a fresh runner, with its changes
@@ -1419,7 +1419,7 @@ async function desktopFor(s, client, note) {
   if (desktopStarting.has(s.key)) { await note('The desktop is already starting; the link comes here in a moment.'); return; }
   // A person whose Slack email is not the Google account they sign in with.
   const email = DESKTOP_EMAILS.get(s.owner) ?? await client.users.info({ user: s.owner }).then((r) => r.user?.profile?.email, () => null);
-  if (!email) { await note('I could not get your email from Slack, so I cannot open the desktop. Ask the FxA Agent admin to add you to DESKTOP_EMAILS.'); return; }
+  if (!email) { await note('I could not get your email from Slack, so I cannot open the desktop. Ask the FxAgent admin to add you to DESKTOP_EMAILS.'); return; }
   desktopStarting.add(s.key);
   try {
     let url = null;
@@ -1427,7 +1427,7 @@ async function desktopFor(s, client, note) {
     const ts = await sayWhile(s, 'Starting the desktop… about a minute the first time.', async () => {
       url = await ctl.desktop(s.key, email).catch((e) => { console.error('desktop', s.key, e.stderr || e.message); return null; });
       return url ? `<${url}|Open the desktop> for this session: ${what}. Only <@${s.owner}> can open it. It works until the session pauses. While the tab is open, the session stays awake, so close the tab when you are done.`
-        : 'The desktop did not start. Try `!desktop` again; if it fails twice, tell the FxA Agent admin.';
+        : 'The desktop did not start. Try `!desktop` again; if it fails twice, tell the FxAgent admin.';
     }).catch((e) => { console.error('desktop post', s.key, e.data?.error ?? e.message); return null; });
     if (url && ts) sessions.patch(s.key, { desktop_ts: ts });
     // The email only to the owner, not in the thread.
@@ -2251,12 +2251,12 @@ async function sendMedia(key, midTurn = false) {
   } catch (e) { console.error('media', key, e.data?.error ?? e.stderr ?? e.message); }
 }
 
-// 9: /fxa-agent status, and @fxa-agent !status outside a session thread, list
+// 9: /fxagent status, and @FxAgent !status outside a session thread, list
 // the sessions that are still going, with links.
 const STATE_WORD = { paused: 'paused (reply to resume)', queued: 'waiting for capacity', starting: 'setting up', active: 'working', wrapping: 'wrapping up', pr_open: 'PR open', stopped: 'stopped', failed: 'failed' };
 async function statusList(client, channel) {
   const live = sessions.all().filter((x) => !['stopped', 'failed', 'answered'].includes(x.state) && x.channel === channel);
-  if (!live.length) return 'No sessions are running in this channel. Tag @fxa-agent in a thread to start one.';
+  if (!live.length) return 'No sessions are running in this channel. Tag @FxAgent in a thread to start one.';
   const lines = await Promise.all(live.map(async (x) => {
     const link = await client.chat.getPermalink({ channel: x.channel, message_ts: x.thread_ts }).then((r) => r.permalink).catch(() => null);
     const mins = x.started_at ? `${Math.round((Date.now() - x.started_at) / 60_000)}m` : '';
@@ -2324,7 +2324,7 @@ app.event('app_home_opened', async ({ event, client }) => {
 // A URL button still sends an action; acknowledge it so Slack shows no error.
 app.action(/^home_open_/, async ({ ack }) => { await ack(); });
 
-app.command(process.env.SLASH_COMMAND || '/fxa-agent', async ({ ack, command, respond, client }) => {
+app.command(process.env.SLASH_COMMAND || /^\/fxa-?agent$/, async ({ ack, command, respond, client }) => {
   await ack();
   if (!allowed(command.channel_id, command.user_id)) {
     await respond({ response_type: 'ephemeral', text: 'Run this in a channel where the agent works.' });
@@ -2333,8 +2333,8 @@ app.command(process.env.SLASH_COMMAND || '/fxa-agent', async ({ ack, command, re
   // Slack does not say which thread a slash command came from, so it cannot act
   // on a session: help and the session list only.
   const sub = (command.text ?? '').trim().toLowerCase();
-  if (sub === 'help') { await respond({ response_type: 'ephemeral', text: `Tag @fxa-agent in a thread with a task to start a session. In its thread:\n\n${HELP}` }); return; }
-  await respond({ response_type: 'ephemeral', text: `${await statusList(client, command.channel_id)}\n\n\`/fxa-agent help\` lists the commands.` });
+  if (sub === 'help') { await respond({ response_type: 'ephemeral', text: `Tag @FxAgent in a thread with a task to start a session. In its thread:\n\n${HELP}` }); return; }
+  await respond({ response_type: 'ephemeral', text: `${await statusList(client, command.channel_id)}\n\n\`${command.command} help\` lists the commands.` });
 });
 
 // 5: GCE deletes a runner 90 minutes after it boots, with no warning. Warn the
@@ -2379,7 +2379,7 @@ async function mindLifetime(key, state) {
     // If it fails, stop before the runner's hard limit cuts it off.
     sessions.patch(key, { life_paused: true });
     if (await pauseNow(key, 'life-pause')) await say(`I paused: my sandbox reached its ${RUNNER_MIN}-minute limit. Everything is saved. Reply here to continue on a new sandbox.`);
-    else { await stopSession(key); await say(`I stopped: my sandbox reached its ${RUNNER_MIN}-minute limit, and I could not pause it. I saved the work so far as a patch on the FxA Agent server. Tag me again to start a new session.`); }
+    else { await stopSession(key); await say(`I stopped: my sandbox reached its ${RUNNER_MIN}-minute limit, and I could not pause it. I saved the work so far as a patch on the FxAgent server. Tag me again to start a new session.`); }
   } else if (min >= WARN_AT_MIN && !s.life_warned) {
     sessions.patch(key, { life_warned: true });
     await say(`Heads-up: my sandbox stops at ${RUNNER_MIN} minutes. In about ${Math.round(PAUSE_AT_MIN - min)} minutes I'll pause and save the work so far.`);
@@ -3251,4 +3251,4 @@ if (ROUTINES_ENV) { const tick = inFlightGuard(() => routineTick().catch((e) => 
 // ponytail: polled, so a channel the bot joins shows in the routine form's picker within 10 minutes.
 if (ROUTINES_ENV) pollChannels(app.client, (channels) => ingest('slack_channels', { env: ROUTINES_ENV, at: Math.floor(Date.now() / 1000), channels }));
 if (ROUTINES_ENV) pollUsers(app.client, (users) => ingest('slack_users', { env: ROUTINES_ENV, at: Math.floor(Date.now() / 1000), users }));
-console.log('fxa-agent is running (Socket Mode)');
+console.log('FxAgent is running (Socket Mode)');

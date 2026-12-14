@@ -25,7 +25,7 @@ function message(m, who) {
     else { flush(); body += `<div>${mrkdwn(l, who)}</div>`; }
   }
   flush();
-  const name = m.bot ? 'fxa-agent <span class="app">APP</span>' : esc(who(m.user));
+  const name = m.bot ? 'FxAgent <span class="app">APP</span>' : esc(who(m.user));
   return `<div class="msg${m.to ? ' eph' : ''}${m.deleted ? ' del' : ''}" data-seq="${m.seq}">
   <div class="av ${m.bot ? 'bot' : ''}">${m.bot ? '🦊' : esc(who(m.user)[0])}</div>
   <div class="main">

@@ -1,6 +1,6 @@
-# fxa-agent
+# FxAgent
 
-A Slack front door for `fxa-sandbox-ctl`. An engineer tags `@fxa-agent` in a thread and steers the agent by replying. The bot keeps no session state of its own. It calls the ctl CLI and posts what the CLI reports.
+A Slack front door for `fxa-sandbox-ctl`. An engineer tags `@FxAgent` in a thread and steers the agent by replying. The bot keeps no session state of its own. It calls the ctl CLI and posts what the CLI reports.
 
 ## Setup (personal workspace)
 

@@ -78,7 +78,7 @@ function seenBy(ctx, p) {
 function personaPrompt(cast, p, seen, round, log) {
   const others = Object.entries(cast.people).filter(([q]) => q !== p).map(([q, d]) => `${q} (${d.desc})`).join(', ');
   return [
-    `You play ${p}, a person in a Slack thread at Mozilla, in a test of a Slack bot called fxa-agent (@bot). Others here: ${others}.`,
+    `You play ${p}, a person in a Slack thread at Mozilla, in a test of a Slack bot called FxAgent (@bot). Others here: ${others}.`,
     `Who you are: ${cast.people[p].desc}. ${cast.people[p].brief}`,
     'Act like a real person in Slack: short messages, natural, sometimes terse. Do not narrate. Do not mention that this is a test.',
     'Pick exactly one action for this moment. "wait" is fine and common: people do not reply to everything.',

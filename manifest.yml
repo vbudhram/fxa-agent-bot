@@ -1,10 +1,10 @@
 # Paste into api.slack.com/apps → Create New App → From a manifest.
 display_information:
-  name: fxa-agent
-  description: Starts and steers FxA agent sessions from a thread.
+  name: FxAgent
+  description: Starts and steers FxAgent sessions from a thread.
 features:
   bot_user:
-    display_name: fxa-agent
+    display_name: FxAgent
     always_online: true
   app_home:
     home_tab_enabled: true
@@ -17,8 +17,13 @@ features:
     - mozilla.sentry.io
     - github.com
   slash_commands:
-    - command: /fxa-agent
+    - command: /fxagent
       description: The agent sessions in this channel, or the commands
+      usage_hint: "[status | help]"
+      should_escape: false
+    # The old name: it keeps working.
+    - command: /fxa-agent
+      description: The same as /fxagent
       usage_hint: "[status | help]"
       should_escape: false
 oauth_config:

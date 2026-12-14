@@ -823,10 +823,10 @@ test('lastBotSaid: the pause note waits only when the bot posted after its quest
   assert.equal(lastBotSaid([{ ts: '10.0', user: 'UBOT' }, { ts: '12.0', user: 'UBOT' }], q, 'UBOT'), false);
 });
 
-test('user-facing problems name the FxA Agent admin, not the operator', async () => {
+test('user-facing problems name the FxAgent admin, not the operator', async () => {
   const texts = ['Reauthentication failed', 'authentication_error', 'codex login', 'could not mint a GitHub App installation token', 'egress firewall did not apply']
     .map((e) => operatorProblem(e).text);
-  for (const t of texts) { assert.doesNotMatch(t, /operator/i, t); assert.match(t, /The FxA Agent admin must/, t); }
+  for (const t of texts) { assert.doesNotMatch(t, /operator/i, t); assert.match(t, /The FxAgent admin must/, t); }
 });
 
 test('render: once a PR is open, a ready turn offers Update PR and no Push branch', () => {

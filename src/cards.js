@@ -274,7 +274,7 @@ function _end(d) {
 // Operators only. Notes are short fixed strings from ctl: no hostnames, no error text.
 function _bot(d) {
   const svc = d.services ?? [], down = svc.filter((s) => s.state !== 'up');
-  const head = ctx(dot(`*${cut(d.name ?? 'fxa-agent', 40)}*`, d.version && cut(d.version, 30), d.uptime && `up ${cut(d.uptime, 20)}`));
+  const head = ctx(dot(`*${cut(d.name ?? 'FxAgent', 40)}*`, d.version && cut(d.version, 30), d.uptime && `up ${cut(d.uptime, 20)}`));
   return {
     text: plain(down.length ? `${down.length} of ${svc.length} services are not up: ${down.map((s) => s.name).join(', ')}.` : `All ${svc.length} services are up.`),
     blocks: [head, sec([...down.map((s) => `⚠ *${cut(s.name, 40)}* ${cut(s.state, 20)}${s.note ? ` · ${cut(s.note, 60)}` : ''}`),

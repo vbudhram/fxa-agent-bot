@@ -38,6 +38,6 @@ for (const level of ['log', 'error']) {
     const line = a.map((x) => (typeof x === 'string' ? x : x instanceof Error ? x.stack : JSON.stringify(x))).join(' ');
     try { appendFileSync(join(OUT, 'bot.log'), `${level === 'error' ? 'E ' : ''}${line}\n`); } catch {}
     if (process.env.E2E_VERBOSE) orig(...a);
-    if (line.startsWith('fxa-agent is running')) runScenario(app, view, scenario).then((ok) => process.exit(ok ? 0 : 1), (e) => { orig(e); process.exit(2); });
+    if (line.startsWith('FxAgent is running')) runScenario(app, view, scenario).then((ok) => process.exit(ok ? 0 : 1), (e) => { orig(e); process.exit(2); });
   };
 }
