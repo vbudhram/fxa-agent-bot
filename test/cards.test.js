@@ -99,9 +99,9 @@ test('sentry: 24 hours sum into 12 buckets, the trend as text, sparkline in the 
   const c = C.sentry(SAMPLES.sentry);
   assert.equal(c.blocks.length, 1);
   assert.match(c.blocks[0].subtext.text, /^First seen 3d ago$/);
-  assert.equal(c.blocks[0].body.text, '*412* events · *37* users in 24h · rising, 3 → 75 per 2h');
+  assert.equal(c.blocks[0].body.text, '*412* events · *37* users · rising, 3 → 75 per 2h');
   assert.match(c.fallback[1].elements[0].text, /^24h [▁-█]{12}/);
-  assert.equal(C.sentry({ ...SAMPLES.sentry, hourly: [1, 2] }).blocks[0].body.text, '*412* events · *37* users in 24h');
+  assert.equal(C.sentry({ ...SAMPLES.sentry, hourly: [1, 2] }).blocks[0].body.text, '*412* events · *37* users');
   assert.equal(C.sentry({}), null);
   assert.equal(C.spark([5, 5]), '▁▁');
 });

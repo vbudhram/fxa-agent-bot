@@ -1,6 +1,7 @@
 // Work Object cards for links the bot knows: a watch link shows its thread's session,
 // a Jira link its ticket, a Sentry link its issue. Pure: app.js fetches them and posts the card.
 
+import * as cards from './cards.js';
 import { isJiraKey, jiraLink, jiraSite, teamRepos } from './teams.js';
 
 const TASK = 'slack#/entities/task';
@@ -141,3 +142,16 @@ export const entity = (link, payload) => ({
 });
 
 export { TASK, INCIDENT };
+
+// The same four payloads as the bot's own Block Kit cards (cards.js), for chat.unfurl's unfurls.
+const blocks = (c) => (c ? { blocks: c.blocks } : null);
+export const BLOCKS = {
+  // Facts only: the thread has the session's buttons. A thread with no session gets no card.
+  watchPayload: (link, s) => (s ? blocks({ blocks: cards.status({ key: s.key, state: String(s.state ?? 'unknown').replace('_', ' '), owner: s.owner, now: firstLine(s.status_text ?? s.last_act),
+    minutes: s.started_at ? Math.round((Date.now() - s.started_at) / 60_000) : 0, pr: s.pr_url ? { url: s.pr_url, number: Number(String(s.pr_url).match(/\/pull\/(\d+)$/)?.[1]) || 0 } : null })
+    .blocks.filter((b) => b.type !== 'actions') }) : null),
+  jiraPayload: (card) => blocks(cards.jira(card)),
+  sentryPayload: (issue) => blocks(cards.sentry({ ...issue, hourly: (issue.hourly ?? []).slice(-24) })),
+  prPayload: (pr) => blocks(cards.pr({ ...pr, state: String(pr.state).toLowerCase(), ci: pr.ci === 'running' ? 'pending' : pr.ci,
+    repo: String(pr.url).match(/github\.com\/([^/]+\/[^/]+)\/pull/)?.[1] })),
+};

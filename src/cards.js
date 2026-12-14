@@ -1,6 +1,6 @@
 import { defuse, RUNTIMES, isCopilot } from './render.js';
 import { defaultTeam, hasFxaStack, isJiraKey, jiraLink, teamSites, teamRepos } from './teams.js';
-import { DEFAULT_REPO } from './operator.js';
+import { DEFAULT_REPO, SENTRY_URL } from './operator.js';
 
 // Card catalog: one pure builder per kind, data object in, {text, blocks, fallback} out.
 // fallback is the block list to send once when Slack answers invalid_blocks (null: none).
@@ -36,7 +36,7 @@ export function safeUrl(u) {
   let url; try { url = new URL(String(u ?? '')); } catch { return ''; }
   if (url.protocol !== 'https:' || url.username || url.password) return '';
   if (url.host === 'github.com' || /^[a-z0-9-]+\.slack\.com$/.test(url.host)) return url.href;
-  const bases = [...['JIRA_URL', 'SENTRY_URL', 'ARGO_URL', 'GRAFANA_URL'].map((k) => process.env[k]).filter(Boolean), ...teamSites()];
+  const bases = [...['JIRA_URL', 'SENTRY_URL', 'ARGO_URL', 'GRAFANA_URL'].map((k) => process.env[k]).filter(Boolean), SENTRY_URL, ...teamSites()];
   return bases.some((b) => { try { const x = new URL(b); return x.origin === url.origin && url.pathname.startsWith(x.pathname.replace(/\/?$/, '/')); } catch { return false; } }) ? url.href : '';
 }
 // A mrkdwn link when the URL is allowed, else the bare label.
@@ -59,14 +59,16 @@ function _pr(d) {
   const conflict = d.mergeable === 'CONFLICTING', changers = d.changers ?? [], approvers = d.approvers ?? [];
   const ciLine = d.ci === 'fail' ? `CI failed on ${(d.failing ?? []).slice(0, 2).map(pill).join(', ') || 'a check'}${d.checks ? ` · ${num(d.checks) - num(d.failed)} of ${d.checks} passed` : ''}`
     : d.ci === 'pass' ? `✓ CI passed${d.checks ? ` · ${d.checks} checks` : ''}` : d.ci === 'pending' ? `CI running${d.running ? ` · ${d.running} checks left` : ''}` : 'No CI result yet';
-  const rev = changers.length ? `Changes requested by ${changers.slice(0, 3).join(', ')}` : approvers.length ? `Approved by ${approvers.slice(0, 3).join(', ')}` : 'No review yet';
+  const rev = changers.length ? `Changes requested by ${changers.slice(0, 3).join(', ')}` : approvers.length ? `Approved by ${approvers.slice(0, 3).join(', ')}` : d.review === 'APPROVED' ? 'Approved' : 'No review yet';
   const jiraLine = d.jira ? `Jira ${link(jiraUrl(d.jira), d.jira)}` : '';
   // The large fixes the bot pushed on its own, against the team's cap, once one ran: a tap is needed after the cap.
   const rounds = num(d.rounds) > 0 && `Large fixes I pushed without asking: ${num(d.rounds)} of ${num(d.rounds_max)} allowed`;
   // State buttons in order: conflict, review changes, draft with green CI, no Jira.
   const live = state === 'open' || state === 'draft';
-  const next = live ? [conflict && btn('Rebase onto main', 'rebase_pr', d.key), changers.length && btn('Fix review', 'fix_review', d.key),
-    state === 'draft' && d.ci === 'pass' && btn('Mark ready', 'pr_ready', d.key), !d.jira && btn('Create Jira', 'create_jira', d.key)].filter(Boolean) : [];
+  // No key: a pasted link has no session to act on, so the one offer is to look into a failing CI.
+  const next = !live ? [] : !d.key ? (d.ci === 'fail' ? [btn('Investigate CI', 'wo_investigate', `pr:${n}`)] : [])
+    : [conflict && btn('Rebase onto main', 'rebase_pr', d.key), changers.length && btn('Fix review', 'fix_review', d.key),
+      state === 'draft' && d.ci === 'pass' && btn('Mark ready', 'pr_ready', d.key), !d.jira && btn('Create Jira', 'create_jira', d.key)].filter(Boolean);
   if (next[0]) next[0].style = 'primary';
   const repo = d.repo && d.repo !== ownRepo() ? d.repo : '';
   const subtitle = dot(cap(conflict ? 'merge conflict' : state), repo, d.additions != null && `+${d.additions} −${num(d.deletions)}`, d.files != null && nfiles(d.files));
@@ -134,13 +136,14 @@ export const buckets = (h) => Array.from({ length: 12 }, (_, i) => num(h[2 * i])
 function _sentry(d) {
   if (!d?.id) return null;
   const url = safeUrl(d.permalink), sub = dot(d.project, cap(d.status));
-  const h = d.hourly?.length === 24 ? buckets(d.hourly) : null;
+  const h = d.hourly?.length === 24 && d.hourly.some(Boolean) ? buckets(d.hourly) : null;
   // A text trend: Slack draws block characters as solid white bars.
-  const body = dot(`*${num(d.count)}* events · *${num(d.userCount)}* users in 24h`, h && `${h.at(-1) > h[0] * 2 ? 'rising' : h.at(-1) * 2 < h[0] ? 'falling' : 'steady'}, ${h[0]} → ${h.at(-1)} per 2h`);
+  // Sentry's counts are for the issue's whole life; only the trend is the last day.
+  const body = dot(`*${num(d.count)}* events · *${num(d.userCount)}* users`, h && `${h.at(-1) > h[0] * 2 ? 'rising' : h.at(-1) * 2 < h[0] ? 'falling' : 'steady'}, ${h[0]} → ${h.at(-1)} per 2h`);
   const seen = d.firstSeen ? `First seen ${ago(d.firstSeen, d.now)}` : '';
   const inv = btn('Investigate', 'wo_investigate', `sentry:${d.id}`, { style: 'primary' });
   return {
-    text: plain(`Sentry ${d.shortId ?? d.id}: ${d.title}. ${num(d.count)} events, ${num(d.userCount)} users in 24h.`),
+    text: plain(`Sentry ${d.shortId ?? d.id}: ${d.title}. ${num(d.count)} events, ${num(d.userCount)} users.`),
     blocks: [({ type: 'card', block_id: `sentry_${d.id}`, icon: logo('sentry', 'Sentry'), title: pt(d.title), subtitle: mk(sub), body: mk(body),
       ...(seen ? { subtext: mk(seen) } : {}), actions: btns(inv, open('Open', url, d.id)) })],
     fallback: [sec(`*${link(url, d.title)}*\n${dot(sub, body)}`, inv), ...(h || seen ? [ctx(dot(h && `24h ${spark(h)}`, seen))] : [])],

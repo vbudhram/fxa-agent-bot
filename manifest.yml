@@ -11,8 +11,8 @@ features:
     # Read-only: the bot DMs the operator about new errors; nobody chats with it there.
     messages_tab_enabled: true
     messages_tab_read_only_enabled: true
-  # Work Object cards (WORK_OBJECTS=1): the links whose hosts are listed here unfurl as
-  # cards. Also turn on Work Object Previews and add the Task and
+  # Link cards: the links whose hosts are listed here unfurl as cards. LINK_CARDS=1 needs
+  # nothing else. For WORK_OBJECTS=1, also turn on Work Object Previews and add the Task and
   # Incident entity types in the app settings (the toggle alone serves nothing).
   unfurl_domains:
     - mozilla-hub.atlassian.net

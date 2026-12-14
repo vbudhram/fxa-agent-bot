@@ -2271,29 +2271,34 @@ async function statusList(client, channel) {
 // link or an FXA Jira link posted in an allowed channel unfurls as a card.
 const WORK_OBJECTS = process.env.WORK_OBJECTS === '1';
 const LINK_HOSTS = { gateway: process.env.DESKTOP_GATEWAY, jira: JIRA_URL, sentry: SENTRY_URL, github: DEFAULT_REPO };
-async function cardPayload(link, channel, client) {
-  if (link.kind === 'watch') return unfurl.watchPayload(link, sessions.get(link.channel, link.ts));
+// LINK_CARDS=1: the same links as the bot's own Block Kit cards, with no Slack app setting but the link domains. It wins over WORK_OBJECTS.
+const LINK_CARDS = process.env.LINK_CARDS === '1';
+async function cardPayload(link, channel, client, as = unfurl) {
+  if (link.kind === 'watch') return as.watchPayload(link, sessions.get(link.channel, link.ts));
   if (link.kind === 'pr') {
     const pr = await ctl.prCard(`https://github.com/${link.repo}/pull/${link.number}`, repoTeam(link.repo));
-    return pr ? unfurl.prPayload(pr) : null;
+    return pr ? as.prPayload(pr) : null;
   }
   if (link.kind === 'sentry') {
     const issue = await ctl.sentryCard(link.ref);
     if (!issue) return null;
     link.id = issue.id; // the same issue by id or short id: one external_ref
-    return unfurl.sentryPayload(issue);
+    return as.sentryPayload(issue);
   }
   const card = await ctl.jiraCard(link.key);
-  return card ? unfurl.jiraPayload(card) : null; // hidden or unreadable: no card
+  return card ? as.jiraPayload(card) : null; // hidden or unreadable: no card
 }
 app.event('link_shared', async ({ event, client }) => {
-  if (!WORK_OBJECTS) return;
+  if (!WORK_OBJECTS && !LINK_CARDS) return;
   const links = unfurl.visibleLinks(event.channel, event.user, unfurl.parseLinks((event.links ?? []).map((l) => l.url), LINK_HOSTS), allowed);
-  const entities = [];
-  for (const link of links) { const p = await cardPayload(link, event.channel, client); if (p) entities.push(unfurl.entity(link, p)); }
-  if (!entities.length) return;
+  const entities = [], unfurls = {};
+  for (const link of links) {
+    const p = await cardPayload(link, event.channel, client, LINK_CARDS ? unfurl.BLOCKS : unfurl);
+    if (p && LINK_CARDS) unfurls[link.url] = p; else if (p) entities.push(unfurl.entity(link, p));
+  }
+  if (!entities.length && !Object.keys(unfurls).length) return;
   const where = event.unfurl_id ? { unfurl_id: event.unfurl_id, source: event.source } : { channel: event.channel, ts: event.message_ts };
-  await client.apiCall('chat.unfurl', { ...where, metadata: JSON.stringify({ entities }) })
+  await client.apiCall('chat.unfurl', { ...where, ...(LINK_CARDS ? { unfurls: JSON.stringify(unfurls) } : { metadata: JSON.stringify({ entities }) }) })
     .catch((e) => console.error('unfurl', e.data?.error ?? e.message, JSON.stringify(e.data?.response_metadata?.messages ?? [])));
 });
 app.event('entity_details_requested', async ({ event, client }) => {
@@ -2321,7 +2326,7 @@ app.action('wo_investigate', async ({ ack, body, client }) => {
     ? `Investigate why CI fails on pull request #${ref.slice(3)} ${link}: which checks fail, the error, and the likely cause. Do not change code.`
     : ref.startsWith('jira:')
       ? `Investigate Jira ticket ${ref.slice(5)}: what it asks for, where in the code it applies, and a plan. Do not change code.`
-      : `Investigate Sentry issue ${ref} ${link}: what fails, since when, how many users, and the likely cause in the code. Do not change code.`;
+      : `Investigate Sentry issue ${ref.replace('sentry:', '')} ${link}: what fails, since when, how many users, and the likely cause in the code. Do not change code.`;
   await onMention({ client, body, event: { type: 'app_mention', channel, ts, thread_ts: c.thread_ts ?? ts, user: body.user?.id,
     team: body.team?.id, text: `<@${botUserId}> ${ask}` } }).catch((e) => console.error('investigate', e.data?.error ?? e.message));
 });

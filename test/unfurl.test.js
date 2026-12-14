@@ -132,3 +132,31 @@ test('visibleLinks: only an allowed reader sees cards, and a watch card only in 
   assert.deepEqual(U.visibleLinks('COTHER', 'UOK', links, allowed), []);
   assert.deepEqual(U.visibleLinks('CALLOWED', undefined, links, allowed), []);
 });
+
+test('BLOCKS: the bot\'s own cards from the same data, with only buttons that work without a session', () => {
+  process.env.JIRA_URL = hosts.jira; // no SENTRY_URL: the bot's default must give the Open button
+  const ids = (p) => [...JSON.stringify(p).matchAll(/"action_id":"(\w+)"/g)].map((m) => m[1]);
+  const pr = { number: 7, title: 'Fix <it>', url: 'https://github.com/mozilla-services/merino-py/pull/7', state: 'OPEN', draft: false, review: 'REVIEW_REQUIRED',
+    approvers: [], changers: ['bob'], ci: 'fail', checks: 3, failed: 1, running: 0, failing: ['lint'], additions: 1, deletions: 2, files: 1, jira: null };
+  const bad = U.BLOCKS.prPayload(pr);
+  assert.deepEqual(Object.keys(bad), ['blocks']);
+  assert.deepEqual(ids(bad), ['wo_investigate', 'wo_open']);
+  assert.match(JSON.stringify(bad), /"value":"pr:7"/);
+  assert.match(JSON.stringify(bad), /Open · mozilla-services\/merino-py · /);
+  assert.match(JSON.stringify(U.BLOCKS.prPayload({ ...pr, ci: 'running', running: 2 })), /CI running · 2 checks left/);
+  const merged = JSON.stringify(U.BLOCKS.prPayload({ ...pr, state: 'MERGED', review: 'APPROVED', changers: [] }));
+  assert.match(merged, /Merged · /);
+  assert.match(merged, /"Approved/);
+  assert.doesNotMatch(merged, /wo_investigate/);
+  assert.deepEqual(ids(U.BLOCKS.jiraPayload({ key: 'FXA-1', summary: 's', status: 'New' })), ['wo_investigate']);
+  assert.equal(U.BLOCKS.jiraPayload({ key: 'SEC-1', summary: 's' }), null);
+  // Sentry sends 25 hourly counts; the card's trend needs the last 24.
+  const s = U.BLOCKS.sentryPayload({ id: '9', title: 't', count: 5, userCount: 1, status: 'unresolved', permalink: 'https://mozilla.sentry.io/issues/9/', hourly: [99, ...Array(24).fill(1)] });
+  assert.match(JSON.stringify(s), /steady, 2 → 2 per 2h/);
+  assert.deepEqual(ids(s), ['wo_investigate', 'wo_open']);
+  assert.doesNotMatch(JSON.stringify(U.BLOCKS.sentryPayload({ id: '9', title: 't', hourly: Array(25).fill(0) })), /per 2h/);
+  const w = U.BLOCKS.watchPayload({}, { key: 'k', state: 'pr_open', owner: 'U1', status_text: 'Opened the PR', pr_url: pr.url });
+  assert.match(JSON.stringify(w), /Pr open.*Opened the PR.*#7/);
+  assert.deepEqual(ids(w), []);
+  assert.equal(U.BLOCKS.watchPayload({}, undefined), null);
+});
