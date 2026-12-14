@@ -97,11 +97,11 @@ test('the tests card names /fxa-verify for FxA only', () => {
   assert.equal(C.tests({ passed: 1, failed: 0 }).blocks.at(-1).elements[0].text, '/fxa-verify');
 });
 
-test('the desktop is "Firefox" for FxA, and the runner\'s desktop for another team', () => {
-  const label = (team) => R.render('agent-x', { type: 'turn_end', status: 'ready', text: 'Done.', changes: 3, desktop: true, team }).blocks.at(-1).elements.at(-1).text.text;
+test('only a team with the FxA stack gets the desktop button', () => {
+  const label = (team) => R.render('agent-x', { type: 'turn_end', status: 'ready', text: 'Done.', changes: 3, desktop: true, team }).blocks.at(-1).elements.find((e) => e.action_id === 'desktop')?.text.text;
   assert.equal(label(undefined), 'Try it in Firefox');
   assert.equal(label('fxa'), 'Try it in Firefox');
-  assert.equal(label('rusty'), "Try it on the runner's desktop");
+  assert.equal(label('rusty'), undefined);
   assert.equal(label('droid'), 'Try it in Firefox');   // a record team with the FxA stack
   assert.equal(R.helpFor('fxa'), R.HELP);
   assert.equal(R.helpFor(undefined), R.HELP);

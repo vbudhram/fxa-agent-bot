@@ -383,8 +383,8 @@ export function render(key, ev) {
         // No changed file: nothing to diff or ship. Push branch only before a PR; after it, Update PR pushes.
         // A read-only profile ships nothing: Diff only.
         ...(ev.status === 'ready' && ev.changes !== 0 && !Array.isArray(ev.trees) ? [['Diff', 'diff'], ...(ev.read_only ? [] : ev.pr ? [['Update PR', 'open_pr']] : [['Open PR', 'open_pr'], ['Push branch', 'push_branch']])] : []),
-        // team: the session's team. Only FxA's desktop is known to have Firefox and the running stack.
-        ...(ev.status === 'ready' && ev.changes !== 0 && ev.desktop ? [[hasFxaStack(ev.team) ? 'Try it in Firefox' : "Try it on the runner's desktop", 'desktop']] : [])];
+        // team: the session's team. Without the FxA stack the desktop has nothing to try the change in.
+        ...(ev.status === 'ready' && ev.changes !== 0 && ev.desktop && hasFxaStack(ev.team) ? [['Try it in Firefox', 'desktop']] : [])];
       // untested: the host found a finished change that the runner could not check.
       const warn = ev.status === 'ready' && ev.untested ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: ':warning: Not tested here. Check it before you merge.' }] }] : [];
       return { text: plain(full), blocks: [md(head), ...warn, ...(row.length ? [buttons(key, ...row)] : []), ...trees], ...(more ? { more } : {}) };
