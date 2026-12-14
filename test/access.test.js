@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseGates, gateAllows, loadMembers, codeAllowed, codeRefusal, START_PRIVATE, PRIVATE_ONLY, sessionTeam, maySteer, mayTap, mayConfirm, askedShip, askerPatch, shipHeld } from '../src/access.js';
+import { parseGates, gateAllows, loadMembers, sessionTeam, maySteer, mayTap, mayConfirm, askedShip, askerPatch, shipHeld } from '../src/access.js';
 
 test('only a team admin allows a host action card; the owner may deny it', () => {
   assert.equal(mayConfirm(true, 'U1', 'U1', true, false), false);
@@ -36,29 +36,6 @@ test('members load across pages, and a failed load keeps the last list', async (
   const down = { conversations: { members: async () => { throw new Error('ratelimited'); } } };
   await loadMembers(down, parseGates('CPUBLIC:CPRIVATE'), members);
   assert.deepEqual([...members.get('CPRIVATE')], ['U1', 'U2']);
-});
-
-test('a team with a private repo posts code only in a private channel', async () => {
-  const client = (info) => ({ conversations: { info: async () => { if (info instanceof Error) throw info; return { channel: info }; } } });
-  assert.equal(await codeAllowed({ private: false, channel: 'C1' }, client(new Error('missing_scope'))), true);
-  assert.equal(await codeAllowed({ private: true, channel: 'C1' }, client({ is_private: true })), true);
-  assert.equal(await codeAllowed({ private: true, channel: 'C1' }, client({ is_private: false })), false);
-  assert.equal(await codeAllowed({ private: true, channel: 'C1' }, client(new Error('missing_scope'))), false);
-});
-
-test('a missing groups:read scope allows the channel, since the bot cannot tell, and logs it once', async (t) => {
-  const err = (provided) => Object.assign(new Error('missing_scope'), { data: { error: 'missing_scope', needed: 'groups:read', provided } });
-  const client = (e) => ({ conversations: { info: async () => { throw e; } } });
-  const logged = t.mock.method(console, 'error', () => {});
-  const s = { private: true, channel: 'G1' };
-  assert.equal(await codeRefusal(s, client(err('chat:write,channels:read')), START_PRIVATE), null);
-  assert.equal(await codeRefusal(s, client(err('chat:write'))), null);
-  assert.equal(logged.mock.callCount(), 1, 'one log line for each start of the bot');
-  assert.match(logged.mock.calls[0].arguments[0], /groups:read.*manifest\.yml/);
-  // With groups:read, a failed lookup is a public channel (no channels:read): the usual text.
-  assert.equal(await codeRefusal(s, client(err('groups:read')), START_PRIVATE), START_PRIVATE);
-  assert.equal(await codeRefusal(s, client(new Error('ratelimited'))), PRIVATE_ONLY);
-  assert.equal(await codeRefusal({ private: false, channel: 'C1' }, client(err('chat:write'))), null);
 });
 
 test('a pending resume or move belongs to the earlier session\'s team, not FxA', () => {

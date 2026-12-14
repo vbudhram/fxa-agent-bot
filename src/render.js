@@ -398,13 +398,13 @@ export function render(key, ev) {
     // ctl's refusal repeats the agent's ref, so the text is agent text.
     case 'target': return { text: esc(ev.text) || (ev.ok ? 'Switched.' : 'I did not switch.') };
     // A host: line that no team admin's own words allowed (ctl _asks_card). A team admin's Allow runs it once. The body is
-    // literal text (rich_text), so no markup in it can hide a link or ping anyone. hidden: a public channel, for a team with a private repo.
+    // literal text (rich_text), so no markup in it can hide a link or ping anyone.
     case 'confirm': {
       // The tap is the consent, so it may allow only a line the card shows whole.
       // Deny when the shown line differs from the one that runs: cut, a backtick taken out, or a <...> form defused.
       const raw = String(ev.ask ?? ''), shown = esc(raw).replace(/`/g, ''), ask = shown.slice(0, 300);
       const v = JSON.stringify({ key, n: ev.nonce, s: ev.sha });
-      const deny = ev.hidden || shown.length > 300 || raw.includes('`') || defuse(raw) !== raw;
+      const deny = shown.length > 300 || raw.includes('`') || defuse(raw) !== raw;
       // ctl _asks_card: no team admin's own words in that turn named the action and its target.
       const by = ev.who && ev.who !== 'host' ? `no team admin asked for it in ${esc(ev.who)}'s turn` : 'no admin asked for it in this turn';
       return {
@@ -412,8 +412,7 @@ export function render(key, ev) {
         blocks: [
           { type: 'section', text: { type: 'mrkdwn', text: `The agent asks to run \`${ask}\` on *${esc(ev.target)}*. A team admin must tap Allow, because ${by}. If nobody taps before the next reply from a person ends, it does not run.` } },
           ...(ev.body ? [{ type: 'rich_text', elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'text', text: ev.body }] }] }] : []),
-          ...(ev.hidden ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: 'This team has a private repo, so I show the comment only in a private channel, and it cannot be allowed here.' }] }] : []),
-          ...(!ev.hidden && deny ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: 'I cannot show this command here exactly as it runs, so nobody can allow it.' }] }] : []),
+          ...(deny ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: 'I cannot show this command here exactly as it runs, so nobody can allow it.' }] }] : []),
           { type: 'actions', elements: [
             ...(deny ? [] : [{ type: 'button', style: 'primary', text: { type: 'plain_text', text: 'Allow' }, action_id: 'confirm_allow', value: v }]),
             { type: 'button', style: 'danger', text: { type: 'plain_text', text: 'Deny' }, action_id: 'confirm_deny', value: v }] },

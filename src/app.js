@@ -21,7 +21,7 @@ import { ingest } from './db.js';
 import { parseStack, linkedWork, teamAlias, stackHelp, teamsFor, pickerRefusal, stackTeamCard, stackRepoCard, stackRepos, valueRepo, prView, prPatch, followTargets, carryPrs,
   shipRepos, afterShip, shipAsk, asksForPr, treeFor, namedRepos, PR_FIELDS, prCardFor, targetSwitch, otherOpen, targetsText } from './stack.js';
 import { asksForJira, JIRA_YES, draftCard, filedCard, changedCard, editModal, readEdit, filedSteer, hostWriteOf, hostCard, hostDone, hostFail } from './jira-draft.js';
-import { codeAllowed, codeRefusal, START_PRIVATE, sessionTeam, parseGates, gateAllows, loadMembers, maySteer, mayTap, mayConfirm, SHIP_ACTIONS, PR_ACTIONS, askedShip, askerPatch, shipHeld } from './access.js';
+import { sessionTeam, parseGates, gateAllows, loadMembers, maySteer, mayTap, mayConfirm, SHIP_ACTIONS, PR_ACTIONS, askedShip, askerPatch, shipHeld } from './access.js';
 import { defuse, watchUrl, threadLine, threadStarter, endWord, appText, appLabel, lostChannel, teamCard, trimContext, fromOther, fromAdmin, ADMIN, LINE_BREAK, laterMessage, slackLinks, threadFile,
   emptyTurn, EMPTY_RETRY, EMPTY_FALLBACK, sinceTurn } from './render.js';
 import * as cards from './cards.js';
@@ -303,8 +303,7 @@ async function onMention({ event, body, client }) {
   const withTeam = async (info, card) => {
     const repos = info && !picked ? namedRepos(info, task) : null;
     const aliases = Object.fromEntries((info?.repos ?? []).filter((r) => r.aliases?.length).map((r) => [r.slug, r.aliases]));
-    // The card names the repos of a team with a private repo, so it waits for the channel check in begin() there.
-    if (info && (card || repos) && (info.private === false || await codeAllowed({ private: true, channel: event.channel }, client)))
+    if (info && (card || repos))
       // Only the person who tagged needs the setup; others in the thread do not.
       await client.chat.postEphemeral({ channel: event.channel, user: event.user, thread_ts, ...teamCard(info, repos ?? (picked ? choice.repos : null)) }).catch(() => {});
     if (pending.has(key)) pending.set(key, { ...pending.get(key), ...(repos ? { repos } : {}), ...(Object.keys(aliases).length ? { aliases } : {}) });
@@ -314,8 +313,7 @@ async function onMention({ event, body, client }) {
     const info = await infoP;
     await withTeam(info, true);
     // Fail closed: with no answer, the session shows no PR buttons; the controller refuses a read-only push anyway.
-    // private (a private repo): fail closed too, so its code stays out of public channels.
-    if (pending.has(key)) pending.set(key, { ...pending.get(key), read_only: info ? info.read_only : true, private: info ? info.private !== false : true });
+    if (pending.has(key)) pending.set(key, { ...pending.get(key), read_only: info ? info.read_only : true });
   }
   // user: whose lines are labelled "owner", the session's owner, not whoever tagged.
   const earlier = [], full = {};
@@ -372,22 +370,6 @@ async function begin(key, client) {
   if (from) Object.assign(pr, { resumed_profile: from.profile ?? from.resumed_profile, turn_end_ts: from.turn_end_ts });
   // A round on a routine's PR: the thread stays a routine thread, and its tags get the PR hint.
   if (ofRoutine(from)) pr.routine_pr = { hint: 'pr' };
-  // private (a private repo) on every way a session starts: a resume keeps it, else the team says, and no answer is private.
-  if (rest.private === undefined) {
-    // A moved PR whose old session left the map: its team comes from find-pr (rest.resumed_profile).
-    const prof = rest.profile ?? pr.resumed_profile ?? rest.resumed_profile;
-    rest.private = from?.private ?? (!isDefaultTeam(prof) ? await ctl.profileInfo(prof).then((i) => i.private !== false).catch(() => true) : false);
-  }
-  // A team with a private repo runs only in a private channel: its replies hold its code, not only its diffs.
-  const refusal = rest.private && await codeRefusal({ private: true, channel: rest.channel }, client, START_PRIVATE);
-  if (refusal) {
-    pending.delete(key);
-    const text = refusal;
-    if (card_ts) await client.chat.update({ channel: rest.channel, ts: card_ts, text, blocks: [] }).catch(() => {});
-    else await client.chat.postMessage({ channel: rest.channel, thread_ts: rest.thread_ts, text }).catch(() => {});
-    for (const ts of [src_ts, ...(rest.acks ?? [])].filter(Boolean)) await client.reactions.remove({ channel: rest.channel, timestamp: ts, name: 'eyes' }).catch(() => {});
-    return false;
-  }
   sessions.put({ key, ...rest, ...pr, cursor: 0, state: 'queued', started_at: Date.now() });
   pending.delete(key);
   stackChoice.delete(`${rest.channel}:${rest.thread_ts}`);
@@ -556,7 +538,7 @@ function dropInbox(key, box) {
   // The thread went with this launch: the session record need not keep its copy.
   sessions.patch(key, { held_files: left.length ? left : null, held_thread: null });
 }
-async function launch(key, client, since = Date.now(), retry = false) {
+async function launch(key, client, since = Date.now()) {
   const s = fresh(key);
   if (!s || s.state !== 'queued') { dropInbox(key, inboxes.get(key)); return; } // stopped or restarted while waiting
   // Every start and resume meets here: access can change after a session began, so check it again.
@@ -567,20 +549,6 @@ async function launch(key, client, since = Date.now(), retry = false) {
     sessions.patch(key, { state: 'stopped' });
     dropInbox(key, inboxes.get(key));
     await say(s, `<@${s.owner}> is not on the ${team} team now, so this session does not start.`).catch(() => {});
-    return;
-  }
-  // The private-channel rule of begin(), again: a session queued before a bot restart comes here with no begin().
-  // Not a routine run: it has its own channel rule (D8), and a routine with no channel posts nothing.
-  // Not a retry at the cap: the first try checked it, and a Slack error on a later try must not stop it.
-  const refusal = !retry && !routine && s.private && await codeRefusal({ private: true, channel: s.channel }, client, START_PRIVATE);
-  if (refusal) {
-    sessions.patch(key, { state: 'stopped' });
-    dropInbox(key, inboxes.get(key));
-    const text = refusal;
-    // A session queued before a restart has an "In line" message: it stops promising a start, and the reply notifies.
-    if (s.queue_ts) { await app.client.chat.update({ channel: s.channel, ts: s.queue_ts, text: 'Not started.', blocks: [] }).catch(() => {}); sessions.patch(key, { queue_ts: null }); }
-    await say(s, text).catch(() => {});
-    await settle(s, null);
     return;
   }
   // The dashboard links each session to its thread; a lookup failure only drops the link.
@@ -651,7 +619,7 @@ async function launch(key, client, since = Date.now(), retry = false) {
       await app.client.chat.update({ channel: s.channel, ts: cur.queue_ts, ...msg }).catch(() => {});
       sessions.patch(key, { queue_pos: pos });
     }
-    setTimeout(() => launch(key, client, since, true).catch((err) => console.error('launch', key, err.message)), QUEUE_RETRY_MS);
+    setTimeout(() => launch(key, client, since).catch((err) => console.error('launch', key, err.message)), QUEUE_RETRY_MS);
     return;
   }
   // Stopped while ctl.task ran: take the runner back down.
@@ -1162,8 +1130,7 @@ async function checkout(s, p, text, m, client, note, teams) {
       resume_from: found.key, moved_from: found.key, runtime: old?.runtime || 'claude', resumed_profile: found.profile || undefined });
     await say({ channel: m.channel, thread_ts: m.thread_ts }, `Moving ${p.url} here: its branch, its work so far, and its PR card. The old thread stops following it.`);
     const link = await client.chat.getPermalink({ channel: m.channel, message_ts: m.thread_ts }).then((r) => r.permalink, () => null);
-    // A refused start (a team with a private repo, in a public channel) moves nothing: the old thread keeps the PR.
-    if (await begin(key, client) === false) return;
+    await begin(key, client);
     if (old) {
       sessions.patch(old.key, { pr_follow_done: true, moved_to: link || 'another thread',
         ...(old.prs ? { prs: Object.fromEntries(Object.entries(old.prs).map(([r, x]) => [r, { ...x, pr_follow_done: true }])) } : {}) });
@@ -1305,8 +1272,6 @@ async function bang(s, text, m, client) {
     if (ownerOnly() || !readyToShip()) return;
     const c = shCmd(text);
     if (!c || c.length > 2000) { await note('Give a command: `!sh <command>`, 2000 characters at most.'); return; }
-    const refusal = await codeRefusal(s, client);
-    if (refusal) { await note(refusal); return; }
     await note('Running it, for 100 seconds at most…');
     const out = await ctl.sh(s.key, c, m.user, adminOf(s, m.user))
       .catch((e) => (e.stdout?.trim() ? e.stdout : (console.error('sh', s.key, e.stderr || e.message), 'refused: the host did not answer. The bot log has the error.')));
@@ -1361,8 +1326,8 @@ async function bang(s, text, m, client) {
     const cur = fresh(s.key), pr = cmd === 'restart' && cur.pr_url && !['MERGED', 'CLOSED'].includes(cur.pr_seen?.state) ? cur.pr_url : null;
     await say(s, pr ? `Starting a new conversation on ${pr}, from its latest commit. I use this thread as context. \`!new\` starts from main instead.`
       : 'Starting fresh from main, with the thread so far as context.');
-    // The thread's team, its read-only and private flags stay: !new starts over in the same team, not as FxA.
-    pending.set(key, { prompt, request, owner: s.owner, team: s.team, channel: s.channel, thread_ts: s.thread_ts, profile: s.profile ?? s.resumed_profile, read_only: s.read_only, private: s.private,
+    // The thread's team and its read-only flag stay: !new starts over in the same team, not as FxA.
+    pending.set(key, { prompt, request, owner: s.owner, team: s.team, channel: s.channel, thread_ts: s.thread_ts, profile: s.profile ?? s.resumed_profile, read_only: s.read_only,
       ...(pr ? { resume_from: s.key, fresh: true } : { is_new: true }) });
     await begin(key, client);
   } else if (cmd === 'usage') {
@@ -1370,7 +1335,6 @@ async function bang(s, text, m, client) {
     await note([summaryLine(sm) || 'No usage recorded yet.', threadLine(tu), 'I pause this session when it reaches its usage limit.'].filter(Boolean).join('\n'));
   } else if (cmd === 'watch') {
     if (!process.env.DESKTOP_GATEWAY) { await note('Watching needs the gateway (DESKTOP_GATEWAY), and this bot has none.'); return; }
-    if (s.private) { await note('This team has a private repo, so its sessions cannot be watched.'); return; }
     await note(`<${watchUrl(process.env.DESKTOP_GATEWAY, s.channel, s.thread_ts)}|Watch the agent> in this thread: my output, read-only, updated every 5 s. The link stays the same after a pause.`);
   } else if (cmd === 'desktop') {
     if (ownerOnly()) return;
@@ -1897,8 +1861,6 @@ ownerAction('diff', async (s, client, action, body) => {
 });
 // repo: one repo of a team stack; without it, every repo (each under its own name).
 async function postDiff(s, client, repo) {
-  const refusal = await codeRefusal(s, client);
-  if (refusal) { await client.chat.postMessage({ channel: s.channel, thread_ts: s.thread_ts, text: refusal }); return; }
   const d = await ctl.diff(s.key, repo);
   if (!d.trim()) { await client.chat.postMessage({ channel: s.channel, thread_ts: s.thread_ts, text: `No changes yet${repo ? ` in ${repo}` : ''}.` }); return; }
   await client.files.uploadV2({ channel_id: s.channel, thread_ts: s.thread_ts, filename: `${repo ? repo.split('/')[1] : 'changes'}.diff`, content: d,
@@ -1910,10 +1872,8 @@ ownerAction('show_output', async (s, client, action, body) => {
   await postOutput(s, client, body.user.id);
 });
 // The end of the agent's output, or with a word the lines that hold it, as one snippet. The ctl masks it and writes
-// the history line. A private-repo team's output goes only to a private channel, as its diff does.
+// the history line.
 async function postOutput(s, client, user, word) {
-  const refusal = await codeRefusal(s, client);
-  if (refusal) { await client.chat.postMessage({ channel: s.channel, thread_ts: s.thread_ts, text: refusal }); return; }
   const out = word === undefined ? await ctl.tail(s.key, user) : await ctl.logGrep(s.key, word, user);
   // Only the section titles, or a stopped session's note: nothing to post.
   if (!out.split('\n').some((l) => l.trim() && !l.startsWith('== ') && !/^agent-\S+ (not running|has no saved transcript)$/.test(l))) {
@@ -2269,7 +2229,6 @@ function deliverMedia(key, midTurn = false) {
 async function sendMedia(key, midTurn = false) {
   const s = fresh(key);
   try {
-    if (!(await codeAllowed(s, app.client))) return;
     const sent = new Set(s.media_sent ?? []);
     const { dir } = await ctl.media(key);
     try {
@@ -2315,8 +2274,6 @@ const LINK_HOSTS = { gateway: process.env.DESKTOP_GATEWAY, jira: JIRA_URL, sentr
 async function cardPayload(link, channel, client) {
   if (link.kind === 'watch') return unfurl.watchPayload(link, sessions.get(link.channel, link.ts));
   if (link.kind === 'pr') {
-    // A team's repo can be private, and the index does not say: its PR card shows only in a private channel.
-    if (link.repo !== DEFAULT_REPO && !(await codeAllowed({ private: true, channel }, client))) return null;
     const pr = await ctl.prCard(`https://github.com/${link.repo}/pull/${link.number}`, repoTeam(link.repo));
     return pr ? unfurl.prPayload(pr) : null;
   }
@@ -2593,9 +2550,7 @@ async function pollOne(key) {
         if (!retried && await ctl.steer(key, EMPTY_RETRY).then(() => true, (e) => { console.error('steer', key, e.stderr || e.message); return false; })) continue;
       } else if (ev.type === 'turn_end' && fresh(key)?.empty_retry) sessions.patch(key, { empty_retry: null });
       // pr: once a PR is open the row says Update PR, also when the controller's event lacks it.
-      // The comment body of a team with a private repo goes only to a private channel; its card then offers only Deny.
-      const hide = ev.type === 'confirm' && ev.body && Boolean(await codeRefusal(fresh(key) ?? s, app.client));
-      const msg = render(s.key, { ...ev, ...(hide ? { body: '', hidden: true } : {}), desktop: Boolean(process.env.DESKTOP_GATEWAY), team: sessionTeam(s, fresh), read_only: Boolean(s.read_only), pr: ev.pr || (prOpenFor(fresh(key)) ? fresh(key).pr_url : undefined) });
+      const msg = render(s.key, { ...ev, desktop: Boolean(process.env.DESKTOP_GATEWAY), team: sessionTeam(s, fresh), read_only: Boolean(s.read_only), pr: ev.pr || (prOpenFor(fresh(key)) ? fresh(key).pr_url : undefined) });
       // A session resumed by Open PR or Push, or an automatic round, ships after the turn closes.
       const ship = () => {
         const tw = i === endAt && fresh(key)?.then_wrap;
@@ -3286,7 +3241,7 @@ async function startRoutine(r) {
   if (!start.ts) return refuseRoutine(r, `the start message did not post in ${r.channel}: ${start.error}`);
   const key = sessions.newKey();
   // owner: the run's sentinel (D26), so nobody has owner buttons; the session's live status goes in this thread.
-  sessions.put({ key, channel: r.channel, thread_ts: start.ts, owner: `routine:${r.team}/${r.routine}`, profile: r.team, source: 'routine', private: Boolean(r.private),
+  sessions.put({ key, channel: r.channel, thread_ts: start.ts, owner: `routine:${r.team}/${r.routine}`, profile: r.team, source: 'routine',
     routine: { run: r.run, routine: r.routine, team: r.team, name: r.name, mode: r.mode, start_ts: start.ts, ...(r.report_as === 'message' ? { report_as: 'message' } : {}), ...(r.fix ? { fix: r.fix } : {}), ...(r.investigate ? { investigate: r.investigate } : {}) }, prompt: '', cursor: 0, state: 'queued', started_at: Date.now() });
   await launch(key, app.client);
 }

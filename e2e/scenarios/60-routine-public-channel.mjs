@@ -1,7 +1,7 @@
 export default {
-  title: 'Routines: a private-repo team\'s security review posts in any channel the bot is in, public too, with no privacy lookup',
+  title: 'Routines: a security review posts in any channel the bot is in, public too, with no channel lookup',
   people: { A: 'allowed' },
-  env: { FAKE_ROUTINES: 'e2e/routines/private.json', ROUTINES_ENV: 'live', ROUTINES_TICK_MS: '200',
+  env: { FAKE_ROUTINES: 'e2e/routines/public-channel.json', ROUTINES_ENV: 'live', ROUTINES_TICK_MS: '200',
     E2E_CHANNELS: JSON.stringify({ C_PUB: { is_private: false } }) },
   steps: [
     { root: /^Security review \(routine for .*\) started/, expect: {

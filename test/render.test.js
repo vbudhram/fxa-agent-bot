@@ -886,7 +886,7 @@ test('a replayed ! command does not run, and the note says to send it again', ()
   assert.match(replayNote('sh'), /Send it again/);
 });
 
-test('a host action card shows the target and the literal body, and only Deny where the body may not show', () => {
+test('a host action card shows the target and the literal body, and only Deny where the line may not show', () => {
   const ev = { type: 'confirm', nonce: 'a'.repeat(32), sha: 'b'.repeat(64), ask: 'comment x', target: 'mozilla/fxa#5 (PR by alice)', body: 'Hi <@U1> [x](https://evil)', who: 'Bo' };
   const c = render('agent-x', ev);
   assert.match(c.blocks[0].text.text, /run `comment x` on \*mozilla\/fxa#5 \(PR by alice\)\*\. A team admin must tap Allow, because no team admin asked for it in Bo's turn\./);
@@ -894,8 +894,7 @@ test('a host action card shows the target and the literal body, and only Deny wh
   const row = c.blocks.at(-1).elements;
   assert.deepEqual(row.map((b) => b.action_id), ['confirm_allow', 'confirm_deny']);
   assert.deepEqual(JSON.parse(row[0].value), { key: 'agent-x', n: 'a'.repeat(32), s: 'b'.repeat(64) });
-  const h = render('agent-x', { ...ev, body: '', hidden: true, who: 'host' });
-  assert.deepEqual(h.blocks.at(-1).elements.map((b) => b.action_id), ['confirm_deny']);
+  const h = render('agent-x', { ...ev, body: '', who: 'host' });
   assert.match(h.blocks[0].text.text, /because no admin asked for it in this turn\. If nobody taps before the next reply from a person ends, it does not run\./);
   assert.equal(h.blocks.some((b) => b.type === 'rich_text'), false);
   const long = render('agent-x', { ...ev, ask: `comment ${'x'.repeat(300)}` });
