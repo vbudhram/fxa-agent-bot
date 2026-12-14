@@ -176,10 +176,10 @@ test('a draft record does not take a route from an env entry', async () => {
 });
 
 test('a pasted PR link\'s card links the Jira key to its team\'s site', () => {
-  const jira = (key) => U.prPayload({ number: 1, url: 'https://github.com/example/rusty/pull/1', state: 'OPEN', jira: key }).custom_fields.find((f) => f.key === 'jira');
-  assert.deepEqual(jira('RUST-12'), { key: 'jira', label: 'Jira', value: 'RUST-12', type: 'string', link: 'https://rusty.atlassian.net/browse/RUST-12' });
-  assert.equal(jira('FXA-1').link, 'https://jira.example.com/browse/FXA-1');
-  assert.equal(jira('SEC-1').link, undefined);
+  const jira = (key) => U.CARDS.pr({ number: 1, url: 'https://github.com/example/rusty/pull/1', state: 'OPEN', jira: key }).blocks[0].subtext.text.split('Jira ')[1];
+  assert.equal(jira('RUST-12'), '<https://rusty.atlassian.net/browse/RUST-12|RUST-12>');
+  assert.equal(jira('FXA-1'), '<https://jira.example.com/browse/FXA-1|FXA-1>');
+  assert.equal(jira('SEC-1'), 'SEC-1');
 });
 
 test('a PR card names the team whose repo the PR is in, the default team first', async () => {

@@ -140,11 +140,6 @@ export async function runScenario(app, view, scenario) {
         links: a.shares.map((url) => ({ url, domain: new URL(url).host })), event_ts: ets }));
       return `${person} shares ${a.shares.join(' ')}`;
     }
-    if (a.details !== undefined) { // a click on a card's title: Slack asks for the full view
-      send(envelope({ type: 'entity_details_requested', channel: a.channel ?? CHANNEL, user: p, entity_url: a.details, app_unfurl_url: a.details,
-        trigger_id: `trig${i}`, event_ts: String(Date.now() / 1000) }));
-      return `${person} opens the card for ${a.details}`;
-    }
     throw new Error(`unknown action ${JSON.stringify(a)}`);
   }
   const visibleTo = (m, u) => !m.to || m.to === u;

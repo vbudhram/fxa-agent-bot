@@ -192,7 +192,7 @@ function joinStarting(message, text) {
 }
 
 // A mention starts at once, after a short window to cancel a mistaken tag.
-// A tag of the bot, and the Investigate button on a Work Object card, which makes one (wo_investigate).
+// A tag of the bot, and the Investigate button on a link card, which makes one (wo_investigate).
 async function onMention({ event, body, client }) {
   if (fromBot(event)) return; // another app's post, as for thread replies
   noteAsker(event.ts, event.user);
@@ -2267,48 +2267,27 @@ async function statusList(client, channel) {
   }));
   return `${live.length} session${live.length === 1 ? '' : 's'}:\n${lines.join('\n')}`;
 }
-// Work Object cards (WORK_OBJECTS=1, with the app's Work Object Previews on): a watch
-// link or an FXA Jira link posted in an allowed channel unfurls as a card.
-const WORK_OBJECTS = process.env.WORK_OBJECTS === '1';
-const LINK_HOSTS = { gateway: process.env.DESKTOP_GATEWAY, jira: JIRA_URL, sentry: SENTRY_URL, github: DEFAULT_REPO };
-// LINK_CARDS=1: the same links as the bot's own Block Kit cards, with no Slack app setting but the link domains. It wins over WORK_OBJECTS.
+// Link cards (LINK_CARDS=1): a watch, PR, Jira or Sentry link posted in an allowed channel
+// unfurls as the bot's own card. The Slack app needs only the unfurl domains in manifest.yml.
 const LINK_CARDS = process.env.LINK_CARDS === '1';
-async function cardPayload(link, channel, client, as = unfurl) {
-  if (link.kind === 'watch') return as.watchPayload(link, sessions.get(link.channel, link.ts));
-  if (link.kind === 'pr') {
-    const pr = await ctl.prCard(`https://github.com/${link.repo}/pull/${link.number}`, repoTeam(link.repo));
-    return pr ? as.prPayload(pr) : null;
-  }
-  if (link.kind === 'sentry') {
-    const issue = await ctl.sentryCard(link.ref);
-    if (!issue) return null;
-    link.id = issue.id; // the same issue by id or short id: one external_ref
-    return as.sentryPayload(issue);
-  }
-  const card = await ctl.jiraCard(link.key);
-  return card ? as.jiraPayload(card) : null; // hidden or unreadable: no card
+const LINK_HOSTS = { gateway: process.env.DESKTOP_GATEWAY, jira: JIRA_URL, sentry: SENTRY_URL, github: DEFAULT_REPO };
+async function linkCard(link, channel, client) {
+  let data;
+  if (link.kind === 'watch') data = sessions.get(link.channel, link.ts);
+  else if (link.kind === 'sentry') data = await ctl.sentryCard(link.ref);
+  else if (link.kind === 'jira') data = await ctl.jiraCard(link.key);
+  else data = await ctl.prCard(`https://github.com/${link.repo}/pull/${link.number}`, repoTeam(link.repo));
+  return data ? unfurl.CARDS[link.kind](data) : null; // hidden or unreadable: no card
 }
 app.event('link_shared', async ({ event, client }) => {
-  if (!WORK_OBJECTS && !LINK_CARDS) return;
+  if (!LINK_CARDS) return;
   const links = unfurl.visibleLinks(event.channel, event.user, unfurl.parseLinks((event.links ?? []).map((l) => l.url), LINK_HOSTS), allowed);
-  const entities = [], unfurls = {};
-  for (const link of links) {
-    const p = await cardPayload(link, event.channel, client, LINK_CARDS ? unfurl.BLOCKS : unfurl);
-    if (p && LINK_CARDS) unfurls[link.url] = p; else if (p) entities.push(unfurl.entity(link, p));
-  }
-  if (!entities.length && !Object.keys(unfurls).length) return;
+  const unfurls = {};
+  for (const link of links) { const c = await linkCard(link, event.channel, client); if (c) unfurls[link.url] = c; }
+  if (!Object.keys(unfurls).length) return;
   const where = event.unfurl_id ? { unfurl_id: event.unfurl_id, source: event.source } : { channel: event.channel, ts: event.message_ts };
-  await client.apiCall('chat.unfurl', { ...where, ...(LINK_CARDS ? { unfurls: JSON.stringify(unfurls) } : { metadata: JSON.stringify({ entities }) }) })
+  await client.apiCall('chat.unfurl', { ...where, unfurls: JSON.stringify(unfurls) })
     .catch((e) => console.error('unfurl', e.data?.error ?? e.message, JSON.stringify(e.data?.response_metadata?.messages ?? [])));
-});
-app.event('entity_details_requested', async ({ event, client }) => {
-  if (!WORK_OBJECTS) return;
-  const [link] = unfurl.visibleLinks(event.channel, event.user, unfurl.parseLinks([event.app_unfurl_url ?? event.entity_url], LINK_HOSTS), allowed);
-  const payload = link && await cardPayload(link, event.channel, client);
-  const body = payload ? { metadata: JSON.stringify({ entity_type: unfurl.entity(link, payload).entity_type, entity_payload: payload }) }
-    : { error: JSON.stringify({ status: 'custom_partial_view', custom_title: 'Not available', custom_message: 'This item cannot be shown here.' }) };
-  await client.apiCall('entity.presentDetails', { trigger_id: event.trigger_id, ...body })
-    .catch((e) => console.error('entity details', e.data?.error ?? e.message, JSON.stringify(e.data?.response_metadata?.messages ?? [])));
 });
 
 // The card's Investigate button sends the agent: a tag of the bot in the card's thread, from the
@@ -2317,7 +2296,7 @@ app.action('wo_investigate', async ({ ack, body, client }) => {
   await ack();
   const c = body.container ?? {}, a = body.actions?.[0] ?? {};
   const channel = c.channel_id ?? body.channel?.id, ts = c.message_ts;
-  if (!channel || !ts || !botUserId) return; // the details panel has no thread to work in
+  if (!channel || !ts || !botUserId) return;
   // A button sends value; a menu option (the Jira card's) sends selected_option, and Open in Jira is only a link.
   const ref = String(a.value ?? a.selected_option?.value ?? '').replace(/[^\w:-]/g, '').slice(0, 40);
   if (!ref || ref === 'open') return;
