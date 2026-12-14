@@ -1,0 +1,1 @@
+[{"run": 46, "routine": 11, "team": "fxa", "name": "Goals", "mode": "pr", "repos": ["mozilla/fxa"], "branch": null, "private": false, "since": null, "trigger": "cli", "goal": {"id": "g-46", "round": null, "max_usd": 7}}]

@@ -16,7 +16,7 @@ import * as unfurl from './unfurl.js';
 import { resolveProfile, mayStart, isAdmin, mayOpenPr, askAdmins, defaultTeam } from './profile.js';
 import { teamChannels, reviewRounds, teamMember, channelTeam, isDefaultTeam, teamProject, teamSite, repoTeam } from './teams.js';
 import { JIRA_URL, SENTRY_URL, DEFAULT_REPO } from './operator.js';
-import { ROUTINES_ENV, TICK_MS, NO_CHANNEL, inFlightGuard, muted, mutedReply, pollChannels, pollUsers } from './routines.js';
+import { ROUTINES_ENV, TICK_MS, NO_CHANNEL, goalGoesOn, goalOf, inFlightGuard, muted, mutedReply, pollChannels, pollUsers } from './routines.js';
 import { ingest } from './db.js';
 import { parseStack, linkedWork, teamAlias, stackHelp, teamsFor, pickerRefusal, stackTeamCard, stackRepoCard, stackRepos, valueRepo, prView, prPatch, followTargets, carryPrs,
   shipRepos, afterShip, shipAsk, asksForPr, treeFor, namedRepos, PR_FIELDS, prCardFor, targetSwitch, otherOpen, targetsText } from './stack.js';
@@ -2560,7 +2560,7 @@ async function pollOne(key) {
     // batch, so a failed post is logged and skipped, never re-sent every 5 s.
     for (const [i, ev] of events.entries()) {
       // A routine run's events end the run; none posts as a turn (its report waits for ctl's scan).
-      if (s.routine) { await routineEvent(key, ev); continue; }
+      if (s.routine) { if (!goalGoesOn(s.routine, ev, state, act)) await routineEvent(key, ev); continue; }
       // The PR outlives the session's state: the thread follows it from here.
       // A team stack's PR names its repo, and its follow state is that repo's (prPatch). pr_url at
       // the top too: "this thread has a PR" reads it.
@@ -3273,8 +3273,8 @@ async function routineEvent(key, ev) {
     return ctl.finish(key, false, changed[0].slug).catch((e) => endRoutine(key, { state: 'failed', reason: lastLine(e.stderr) || 'the wrap-up did not start' }));
   }
   // pr+notes lists what it did not fix: with no fix, those findings are the report.
-  // A fix run's reason for no fix goes as its report, through ctl's scan.
-  if (shipping && !r.finishing && ev.status === 'ready') return endRoutine(key, r.fix ? { state: 'nochange', report: ev.text ?? '' } : r.mode === 'pr+notes' && ev.text?.trim() ? { state: 'report', report: ev.text } : { state: 'nochange' });
+  // A fix run's reason for no fix goes as its report, through ctl's scan. So does a goal's answer that needed no change.
+  if (shipping && !r.finishing && ev.status === 'ready') return endRoutine(key, r.fix || r.goal ? { state: 'nochange', report: ev.text ?? '' } : r.mode === 'pr+notes' && ev.text?.trim() ? { state: 'report', report: ev.text } : { state: 'nochange' });
   return endRoutine(key, { state: 'report', report: ev.text ?? '' });
 }
 async function startRoutine(r) {
@@ -3282,10 +3282,10 @@ async function startRoutine(r) {
   r = { ...r, channel: r.channel || NO_CHANNEL };
   const start = await app.client.chat.postMessage({ channel: r.channel, text: r.investigate ? invStart(r) : r.fix ? fixStart(r) : routineStart(r) }).catch((e) => ({ error: e.data?.error ?? e.message }));
   if (!start.ts) return refuseRoutine(r, `the start message did not post in ${r.channel}: ${start.error}`);
-  const key = sessions.newKey();
+  const key = sessions.newKey(), g = goalOf(r);
   // owner: the run's sentinel (D26), so nobody has owner buttons; the session's live status goes in this thread.
   sessions.put({ key, channel: r.channel, thread_ts: start.ts, owner: `routine:${r.team}/${r.routine}`, profile: r.team, source: 'routine', private: Boolean(r.private),
-    routine: { run: r.run, routine: r.routine, team: r.team, name: r.name, mode: r.mode, start_ts: start.ts, ...(r.report_as === 'message' ? { report_as: 'message' } : {}), ...(r.fix ? { fix: r.fix } : {}), ...(r.investigate ? { investigate: r.investigate } : {}) }, prompt: '', cursor: 0, state: 'queued', started_at: Date.now() });
+    routine: { run: r.run, routine: r.routine, team: r.team, name: r.name, mode: r.mode, start_ts: start.ts, ...(r.report_as === 'message' ? { report_as: 'message' } : {}), ...(r.fix ? { fix: r.fix } : {}), ...(r.investigate ? { investigate: r.investigate } : {}), ...g.routine }, ...(g.cost_cap ? { cost_cap: g.cost_cap } : {}), prompt: '', cursor: 0, state: 'queued', started_at: Date.now() });
   await launch(key, app.client);
 }
 // Watch streams run in their own process groups; end them with the bot.

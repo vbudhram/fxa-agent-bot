@@ -257,3 +257,23 @@ test('a tickets-mode run says its findings are Jira tickets, and the tag hint as
   assert.match(routineHint('tickets'), /Jira key/);
   assert.doesNotMatch(routineHint('tickets'), /paste the finding/);
 });
+
+test('a goal goes on when a waiting message started its next turn; every other run ends as before', async () => {
+  const { goalGoesOn } = await import('../src/routines.js');
+  const goal = { goal: { id: 'g-1' } }, end = { type: 'turn_end', status: 'ready' }, busy = { busy: true };
+  assert.equal(goalGoesOn(goal, end, 'active', busy), true);
+  assert.equal(goalGoesOn(goal, { type: 'question' }, 'active', busy), true);
+  assert.equal(goalGoesOn(goal, end, 'active', { busy: false }), false);
+  // The wrap-up is busy too: its PR and its error still end the run.
+  assert.equal(goalGoesOn(goal, { type: 'pr' }, 'active', busy), false);
+  assert.equal(goalGoesOn(goal, end, 'wrapping', busy), false);
+  assert.equal(goalGoesOn({ run: 1 }, end, 'active', busy), false);
+  assert.equal(goalGoesOn(undefined, end, 'active', busy), false);
+});
+
+test('a goal run takes its own cost limit; another run takes nothing from a goal', async () => {
+  const { goalOf } = await import('../src/routines.js');
+  assert.deepEqual(goalOf({ run: 1, goal: { id: 'g-1', round: 'ci', max_usd: 7 } }), { routine: { goal: { id: 'g-1', round: 'ci' } }, cost_cap: 7 });
+  assert.deepEqual(goalOf({ run: 1, goal: { id: 'g-1' } }), { routine: { goal: { id: 'g-1', round: null } } });
+  assert.deepEqual(goalOf({ run: 1 }), {});
+});

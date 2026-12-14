@@ -10,6 +10,12 @@ let fakeN = 0;
 export const muted = (args) => args?.channel === NO_CHANNEL || args?.channel_id === NO_CHANNEL;
 export const mutedReply = () => ({ ok: true, channel: NO_CHANNEL, ts: `${Math.floor(Date.now() / 1000)}.${String(++fakeN % 1e6).padStart(6, '0')}`, files: [] });
 
+// A goal's run (the fxa-agent CLI) is the one run a person may write to: a message that waited for the turn's end starts the next
+// turn in the same poll, so this end is not the run's. ctl then says the session is at work again.
+export const goalGoesOn = (routine, ev, state, act) => Boolean(routine?.goal && state === 'active' && act?.busy && ['turn_end', 'question'].includes(ev.type));
+// What a run starts with from its goal: ctl's id and round, and the goal's own cost limit.
+export const goalOf = (r) => (r.goal ? { routine: { goal: { id: r.goal.id, round: r.goal.round ?? null } }, ...(r.goal.max_usd > 0 ? { cost_cap: r.goal.max_usd } : {}) } : {});
+
 // The channels this bot is in, for the channel picker of the dashboard's routine form. Without channels:read
 // or groups:read Slack answers missing_scope for that type, so the list then holds the other type only.
 export async function botChannels(client) {
