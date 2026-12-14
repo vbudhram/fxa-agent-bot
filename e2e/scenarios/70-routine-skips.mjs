@@ -8,5 +8,5 @@ export default {
       ctl: { cmd: 'routine', match: /"posted"/, n: 2 } } },
     { pause: 1, expect: { ctl: { cmd: 'routine', match: /"posted","5[23]"/, n: 0 }, log: { match: /^E routine run 52: the skip post failed/, n: 1 } } },
   ],
-  judge: 'A skip says why once; a skip that did not reach Slack is not counted as said; a private team\'s skip posts to the public channel it names.',
+  judge: 'A skip says why once; a skip that did not reach Slack is not counted as said; a skip of a team with a private repo still posts to the public channel it names.',
 };

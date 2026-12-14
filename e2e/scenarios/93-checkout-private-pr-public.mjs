@@ -1,5 +1,5 @@
 export default {
-  title: 'A !stack checkout in a public channel of a private team\'s PR, whose old session left the bot\'s map, is refused',
+  title: 'A !stack checkout in a public channel of a PR of a team with a private repo, whose old session left the bot\'s map, is refused',
   people: { A: 'owner, allowed' },
   env: { FAKE_FIND_PR_PROFILE: 'secret' },
   steps: [
@@ -12,5 +12,5 @@ export default {
     { A: '@bot !stack checkout https://github.com/mozilla/fxa/pull/999999', thread: 'T2', wait: { text: /run only in a private channel/ },
       expect: { noCtl: { cmd: 'task', thread: 'T2' } } },
   ],
-  judge: 'A private team\'s work never moves into a public channel, also when the bot no longer holds the session that made the PR.',
+  judge: 'The work of a team with a private repo never moves into a public channel, also when the bot no longer holds the session that made the PR.',
 };

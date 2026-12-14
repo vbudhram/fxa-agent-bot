@@ -398,7 +398,7 @@ export function render(key, ev) {
     // ctl's refusal repeats the agent's ref, so the text is agent text.
     case 'target': return { text: esc(ev.text) || (ev.ok ? 'Switched.' : 'I did not switch.') };
     // A host: line that no team admin's own words allowed (ctl _asks_card). A team admin's Allow runs it once. The body is
-    // literal text (rich_text), so no markup in it can hide a link or ping anyone. hidden: a private team's public channel.
+    // literal text (rich_text), so no markup in it can hide a link or ping anyone. hidden: a public channel, for a team with a private repo.
     case 'confirm': {
       // The tap is the consent, so it may allow only a line the card shows whole.
       // Deny when the shown line differs from the one that runs: cut, a backtick taken out, or a <...> form defused.

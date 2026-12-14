@@ -77,7 +77,7 @@ export function lacksGroupsRead(e) {
   if (!scopeLogged) { scopeLogged = true; console.error(`channel check: missing_scope: needs groups:read (has ${has || 'unknown'}). Update the app from manifest.yml at api.slack.com/apps, then reinstall it.`); }
   return true;
 }
-// Why a private team's code may not go to this channel, or null when it may. With no groups:read the bot cannot
+// Why code of a team with a private repo may not go to this channel, or null when it may. With no groups:read the bot cannot
 // tell, and allows it: the team's access list still decides who may start and act.
 export async function codeRefusal(s, client, text = PRIVATE_ONLY) {
   if (!s.private) return null;

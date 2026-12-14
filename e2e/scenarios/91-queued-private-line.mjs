@@ -1,5 +1,5 @@
 export default {
-  title: 'A private team request that was in line in a public channel before a bot restart: its "In line" message stops promising a start, and a reply says why',
+  title: 'A request for a team with a private repo, in line in a public channel before a bot restart: its "In line" message stops promising a start, and a reply says why',
   people: { A: 'owner, allowed' },
   state: [{ key: 'agent-qp0002', channel: 'C_TEST', thread_ts: '1700000000.000200', owner: 'UA', profile: 'secret', private: true, state: 'queued', prompt: 'fix the blur', started_at: 1700000000000, cursor: 0, queue_ts: '1700000000.000300' }],
   steps: [

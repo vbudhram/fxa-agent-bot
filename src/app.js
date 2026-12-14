@@ -303,7 +303,7 @@ async function onMention({ event, body, client }) {
   const withTeam = async (info, card) => {
     const repos = info && !picked ? namedRepos(info, task) : null;
     const aliases = Object.fromEntries((info?.repos ?? []).filter((r) => r.aliases?.length).map((r) => [r.slug, r.aliases]));
-    // The card names a private team's repos, so it waits for the channel check in begin() there.
+    // The card names the repos of a team with a private repo, so it waits for the channel check in begin() there.
     if (info && (card || repos) && (info.private === false || await codeAllowed({ private: true, channel: event.channel }, client)))
       // Only the person who tagged needs the setup; others in the thread do not.
       await client.chat.postEphemeral({ channel: event.channel, user: event.user, thread_ts, ...teamCard(info, repos ?? (picked ? choice.repos : null)) }).catch(() => {});
@@ -1162,7 +1162,7 @@ async function checkout(s, p, text, m, client, note, teams) {
       resume_from: found.key, moved_from: found.key, runtime: old?.runtime || 'claude', resumed_profile: found.profile || undefined });
     await say({ channel: m.channel, thread_ts: m.thread_ts }, `Moving ${p.url} here: its branch, its work so far, and its PR card. The old thread stops following it.`);
     const link = await client.chat.getPermalink({ channel: m.channel, message_ts: m.thread_ts }).then((r) => r.permalink, () => null);
-    // A refused start (a private team in a public channel) moves nothing: the old thread keeps the PR.
+    // A refused start (a team with a private repo, in a public channel) moves nothing: the old thread keeps the PR.
     if (await begin(key, client) === false) return;
     if (old) {
       sessions.patch(old.key, { pr_follow_done: true, moved_to: link || 'another thread',
@@ -2593,7 +2593,7 @@ async function pollOne(key) {
         if (!retried && await ctl.steer(key, EMPTY_RETRY).then(() => true, (e) => { console.error('steer', key, e.stderr || e.message); return false; })) continue;
       } else if (ev.type === 'turn_end' && fresh(key)?.empty_retry) sessions.patch(key, { empty_retry: null });
       // pr: once a PR is open the row says Update PR, also when the controller's event lacks it.
-      // A private team's comment body goes only to a private channel; its card then offers only Deny.
+      // The comment body of a team with a private repo goes only to a private channel; its card then offers only Deny.
       const hide = ev.type === 'confirm' && ev.body && Boolean(await codeRefusal(fresh(key) ?? s, app.client));
       const msg = render(s.key, { ...ev, ...(hide ? { body: '', hidden: true } : {}), desktop: Boolean(process.env.DESKTOP_GATEWAY), team: sessionTeam(s, fresh), read_only: Boolean(s.read_only), pr: ev.pr || (prOpenFor(fresh(key)) ? fresh(key).pr_url : undefined) });
       // A session resumed by Open PR or Push, or an automatic round, ships after the turn closes.
