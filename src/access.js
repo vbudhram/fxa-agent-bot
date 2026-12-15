@@ -6,10 +6,12 @@ export const parseGates = (v) => new Map((v || '').split(',').map((p) => p.trim(
 
 // Fails closed: a gate whose member list never loaded lets nobody in.
 export const gateAllows = (gates, members, channel, user) => !gates.has(channel) || Boolean(members.get(gates.get(channel))?.has(user));
+// The owner's controls: the owner, or a team admin, who takes over any control in the team's threads.
+export const mayAct = (owner, user, admin = false) => Boolean(user) && (user === owner || Boolean(admin));
 // Who a plain reply in a live session steers: a person the channel still allows, the owner included,
 // so leaving a gate's channel or the user list stops the owner's steers as it stops their commands.
 // A team admin counts as the owner.
-export const maySteer = (owner, user, allowedHere, steerAnyone, team, admin = false) => allowedHere && (user === owner || admin || (steerAnyone && team));
+export const maySteer = (owner, user, allowedHere, steerAnyone, team, admin = false) => allowedHere && (mayAct(owner, user, admin) || (steerAnyone && team));
 // The PR buttons go as far as steering does; the desktop, the diff and Stop stay the owner's and the admins'.
 // A Jira draft goes as far too: anyone who may steer can ask for a ticket in words, which files it at once.
 // A host action card: only a team admin allows it; the owner may also deny it.
@@ -20,7 +22,7 @@ export const SHIP_ACTIONS = ['open_pr', 'open_prs', 'push_branch', 'create_jira'
 export const PR_ACTIONS = ['open_pr', 'open_prs', 'push_branch', 'fix_review', 'auto_round', 'pr_ready', 'rebase_pr', 'create_jira'];
 export const mayTap = (action, owner, user, allowedHere, steerAnyone, team, admin = false, prOk = true) =>
   PR_ACTIONS.includes(action) && !prOk ? false
-    : SHIP_ACTIONS.includes(action) ? maySteer(owner, user, allowedHere, steerAnyone, team, admin) : allowedHere && (user === owner || admin);
+    : SHIP_ACTIONS.includes(action) ? maySteer(owner, user, allowedHere, steerAnyone, team, admin) : allowedHere && mayAct(owner, user, admin);
 // Why a queued ship (Open PR, Push, a round's PR update) must not run: someone wrote after it was queued.
 // 'owner': the owner sent more. 'list': a person off the PR list steered, and the push would carry their text.
 export function shipHeld(s) {

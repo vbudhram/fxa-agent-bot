@@ -13,7 +13,7 @@ import * as live from './live.js';
 import { statusMessage } from './status.js';
 import { pollEvery, reachable, missed, replayMark, replayable, mediaDue, mediaSettled } from './poll.js';
 import * as unfurl from './unfurl.js';
-import { resolveProfile, mayStart, isAdmin, mayOpenPr, askAdmins, defaultTeam } from './profile.js';
+import { resolveProfile, mayStart, isAdmin, mayOpenPr, askAdmins, defaultTeam, teamPeople } from './profile.js';
 import { teamChannels, reviewRounds, teamMember, channelTeam, isDefaultTeam, teamProject, teamSite, repoTeam } from './teams.js';
 import { JIRA_URL, SENTRY_URL, DEFAULT_REPO } from './operator.js';
 import { ROUTINES_ENV, TICK_MS, NO_CHANNEL, inFlightGuard, muted, mutedReply, pollChannels, pollUsers } from './routines.js';
@@ -21,7 +21,7 @@ import { ingest } from './db.js';
 import { parseStack, linkedWork, teamAlias, stackHelp, teamsFor, pickerRefusal, stackTeamCard, stackRepoCard, stackRepos, valueRepo, prView, prPatch, followTargets, carryPrs,
   shipRepos, afterShip, shipAsk, asksForPr, treeFor, namedRepos, PR_FIELDS, prCardFor, targetSwitch, otherOpen, targetsText } from './stack.js';
 import { asksForJira, JIRA_YES, draftCard, filedCard, changedCard, editModal, readEdit, filedSteer, hostWriteOf, hostCard, hostDone, hostFail } from './jira-draft.js';
-import { sessionTeam, parseGates, gateAllows, loadMembers, maySteer, mayTap, mayConfirm, SHIP_ACTIONS, PR_ACTIONS, askedShip, askerPatch, shipHeld } from './access.js';
+import { sessionTeam, parseGates, gateAllows, loadMembers, mayAct, maySteer, mayTap, mayConfirm, SHIP_ACTIONS, PR_ACTIONS, askedShip, askerPatch, shipHeld } from './access.js';
 import { defuse, watchUrl, threadLine, threadStarter, endWord, appText, appLabel, lostChannel, teamCard, trimContext, fromOther, fromAdmin, ADMIN, LINE_BREAK, laterMessage, slackLinks, threadFile,
   emptyTurn, EMPTY_RETRY, EMPTY_FALLBACK, sinceTurn } from './render.js';
 import * as cards from './cards.js';
@@ -119,7 +119,12 @@ const adminOf = (s, user) => !!s && !ofRoutine(s) && isAdmin(sessionTeam(s, fres
 const mayConsent = (s, user) => Boolean(user) && (adminOf(s, user) || (Boolean(process.env.SLACK_OPERATOR) && user === process.env.SLACK_OPERATOR));
 // The rows of a person's own Slack message for --admin-words-file: never a tap, an aside, an edit or thread context.
 const wordsOf = (s, user, ts, text) => (mayConsent(s, user) && text ? [{ user, ts, text }] : []);
-const boss = (s, user) => user === s?.owner || adminOf(s, user);
+const boss = (s, user) => mayAct(s?.owner, user, adminOf(s, user));
+// Who a refusal sends a person to: the owner, and the team's admins by name.
+const ownerOr = (s) => {
+  const a = ofRoutine(s) ? [] : teamPeople(sessionTeam(s, fresh)).admins.filter((u) => u !== s.owner).slice(0, 3);
+  return a.length ? `<@${s.owner}> or a team admin (${a.map((u) => `<@${u}>`).join(', ')})` : `<@${s.owner}>`;
+};
 // The agent's copy of a person's words: the owner's as is, an admin's as an owner's but named, anyone else's labelled as context.
 const voice = (s, user, t) => (user === s?.owner ? t : adminOf(s, user) ? fromAdmin(t) : fromOther(t));
 const speaker = (s, user) => (user === s?.owner ? 'the person who started this session' : adminOf(s, user) ? ADMIN : 'someone else in the thread, not the person who started this session');
@@ -184,7 +189,7 @@ function joinStarting(message, text) {
   const p = [...pending.values()].find((x) => x.channel === message.channel && x.thread_ts === message.thread_ts);
   if (!p || p.src_ts === message.ts) return Boolean(p);
   // A live session's steer rules: the owner, or someone the STEER mode lets in. Never a message to a person.
-  if ((message.user !== p.owner && !(STEER_ANYONE && onTeam(p, message.user) && forBotFromOthers(message, p, botUserId, STEER_MODE))) || toSomeoneElse(message.text, botUserId)) return true;
+  if ((!boss(p, message.user) && !(STEER_ANYONE && onTeam(p, message.user) && forBotFromOthers(message, p, botUserId, STEER_MODE))) || toSomeoneElse(message.text, botUserId)) return true;
   const who = speaker(p, message.user);
   seen(message.channel, message.ts);
   (p.late ??= []).push({ user: message.user, ts: message.ts, who, own: boss(p, message.user), text: text || 'See the attached files.' });
@@ -266,7 +271,7 @@ async function onMention({ event, body, client }) {
   const sameTeam = choice?.user !== event.user || choice.profile === (cur?.profile || defaultTeam());
   const resume_from = sameTeam && cur && !prDone && (['stopped', 'failed', 'paused'].includes(cur.state) || prOpen) ? cur.key : undefined;
   // Someone else's tag must not take the session over: the message handler resumes it for the owner.
-  if (resume_from && event.user !== cur.owner) {
+  if (resume_from && !boss(cur, event.user)) {
     if (!STEER_ANYONE) await client.chat.postEphemeral({ channel: event.channel, thread_ts, user: event.user,
       text: `This is <@${cur.owner}>'s session. Only they can continue it here.` }).catch(() => {});
     return;
@@ -665,10 +670,17 @@ async function whoIs(client, id) {
   return who;
 }
 
+// The start card's buttons: the owner or a team admin. Anyone else is told why, as ownerTap does.
+async function startCardTap(p, body, client) {
+  const u = body.user.id;
+  if (boss(p, u)) return true;
+  if (allowed(p.channel, u)) await client.chat.postEphemeral({ channel: p.channel, thread_ts: p.thread_ts, user: u, text: `Only ${ownerOr(p)} can use this button.` }).catch(() => {});
+  return false;
+}
 app.action('cancel', async ({ ack, body, action, client }) => {
   await ack();
   const p = pending.get(action.value);
-  if (!p || body.user.id !== p.owner) return;
+  if (!p || !await startCardTap(p, body, client)) return;
   clearTimeout(p.timer);
   pending.delete(action.value);
   await client.chat.update({ channel: p.channel, ts: p.card_ts, text: 'Cancelled. Nothing was started.', blocks: [] }).catch(() => {});
@@ -678,7 +690,7 @@ app.action('switch_runtime', async ({ ack, body, action, client }) => {
   await ack();
   if (!CODEX) return;
   const p = pending.get(action.value);
-  if (!p || p.resume_from || body.user.id !== p.owner) return;
+  if (!p || p.resume_from || !await startCardTap(p, body, client)) return;
   p.runtime = p.runtime === 'codex' ? 'claude' : 'codex';
   const left = Math.max(1, Math.ceil((p.deadline - Date.now()) / 1000));
   await client.chat.update({ channel: body.channel.id, ts: body.message.ts, text: `Starting with ${RUNTIMES[p.runtime].name} in ${left} seconds.`,
@@ -698,7 +710,8 @@ function lost(s, e, where) {
 // files: an array that gets the files people attached earlier in the thread, the 5 newest.
 // full: an object that gets the whole thread as a file's text (full.text), for the runner's inbox.
 // since: only people's messages from then on (sinceTurn), with skip {ts, texts}.
-async function threadContext(client, event, { withBot = false, files, full, since, skip } = {}) {
+// admin: (user) => true for a team admin, whose lines get the ADMIN label, as asideBlock gives them.
+async function threadContext(client, event, { withBot = false, files, full, since, skip, admin } = {}) {
   try {
     // replies pages oldest first; walk to the end so a long thread keeps its newest messages.
     let msgs = [], cursor;
@@ -715,7 +728,7 @@ async function threadContext(client, event, { withBot = false, files, full, sinc
     if (since !== undefined) msgs = sinceTurn(msgs.filter((m) => !fromBot(m)), since, skip?.ts, skip?.texts);
     const lines = msgs.filter((m) => m.ts !== event.ts && (!fromBot(m) || mine(m) || app(m)))
       .map((m) => {
-        const who = app(m) ? appLabel(m) : fromBot(m) ? 'you (an earlier answer)' : m.user === event.user ? 'owner' : 'someone else';
+        const who = app(m) ? appLabel(m) : fromBot(m) ? 'you (an earlier answer)' : m.user === event.user ? 'owner' : admin?.(m.user) ? ADMIN : 'someone else';
         const text = slackLinks(app(m) ? appText(m) : m.text);
         // Label every line, so a line cannot pose as another speaker.
         return text ? text.replace(/<@[A-Z0-9]+>/g, '@someone').split(LINE_BREAK).map((l) => `${who}: ${l}`).join('\n') : '';
@@ -1130,7 +1143,7 @@ async function checkout(s, p, text, m, client, note, teams, own = text) {
   if (found) {
     if (found.live) { await note(`That PR's session is still running in another thread. Stop it there first, then try again.`); return; }
     const old = sessions.all().find((x) => x.key === found.key);
-    if (found.owner !== m.user && !adminOf(old, m.user)) { await note(`That PR is <@${found.owner}>'s work. Only they can move it here.`); return; }
+    if (!mayAct(found.owner, m.user, prAdmin(found, old, m.user))) { await note(`That PR is <@${found.owner}>'s work. Only they can move it here.`); return; }
     const key = sessions.newKey();
     pending.set(key, { prompt, request: prompt, words, owner: keep ?? found.owner, team: old?.team ?? s?.team, channel: m.channel, thread_ts: m.thread_ts,
       resume_from: found.key, moved_from: found.key, runtime: old?.runtime || 'claude', resumed_profile: found.profile || undefined });
@@ -1158,6 +1171,8 @@ async function checkout(s, p, text, m, client, note, teams, own = text) {
   await begin(key, client);
 }
 
+// A team admin of a found PR's session; when its record is gone (pruned), the team the PR names.
+const prAdmin = (found, old, user) => (old ? adminOf(old, user) : isAdmin(found.profile || defaultTeam(), user));
 // The note for a PR a team's pipeline runs: a second session on its branch would be a second writer.
 const pipelineNote = (url, f) => `${url} is the PR of ${f.pipeline}, which the ${f.team} pipeline runs. The pipeline fixes its CI and answers its review comments, so I do not work on its branch. To change it, comment on the PR or on ${f.pipeline}.`;
 // A tag's linked PR: true when checkout() took the tag; a note for the prompt (a pipeline's PR); else false to start as usual.
@@ -1175,7 +1190,7 @@ async function autoCheckout(w, text, event, client, cur) {
     const note = (t) => client.chat.postEphemeral({ channel: m.channel, thread_ts: m.thread_ts, user: m.user, text: t }).catch(() => {});
     if (found?.pipeline) { await note(pipelineNote(url, found)); return `\n\n(Host note: ${pipelineNote(url, found)} Do not offer to fix the PR here.)`; }
     const old = found && sessions.all().find((x) => x.key === found.key);
-    const ok = found ? found.owner === m.user || adminOf(old, m.user) : teams.some((t) => has(t) && isAdmin(t.profile, m.user));
+    const ok = found ? mayAct(found.owner, m.user, prAdmin(found, old, m.user)) : teams.some((t) => has(t) && isAdmin(t.profile, m.user));
     if (!ok) {
       if (!found) await note(`I start on the default branch. To work on ${url} and its branch instead, send \`@FxAgent !team checkout ${url}\`.`);
       return false;
@@ -1260,7 +1275,7 @@ async function bang(s, text, m, client) {
     await (cmd === 'push' ? pushBranch(s, client, repo, m.user) : openPr(s, client, repo, m.user)).catch((e) => shipFailed(client, s, e, what));
   } else if (cmd === 'rebase') {
     // The agent owns its git: it rebases and resolves; the host only pushes.
-    if (steerOnly() || !readyToShip()) return;
+    if (steerOnly() || prOnly() || !readyToShip()) return;
     await steerAndAck(s, REBASE_PROMPT, client, null, m.ts);
   } else if (cmd === 'diff') {
     if (ownerOnly()) return;
@@ -1403,7 +1418,7 @@ async function resumePaused(s, text, client, extra = {}) {
   // A routine thread's replies steer nothing (D24), so none goes into its round's prompt.
   const earlier = [], cur = fresh(s.key);
   const ctx = ofRoutine(cur ?? s) ? '' : await threadContext(app.client, { channel: s.channel, thread_ts: s.thread_ts, user: s.owner },
-    { files: earlier, since: cur?.turn_end_ts ?? cur?.last_ts ?? s.thread_ts, skip: { ts: ackList(cur), texts: asideTexts } });
+    { files: earlier, since: cur?.turn_end_ts ?? cur?.last_ts ?? s.thread_ts, skip: { ts: ackList(cur), texts: asideTexts }, admin: (u) => adminOf(cur ?? s, u) });
   if (pending.has(key)) pending.set(key, { ...pending.get(key), prompt: pending.get(key).prompt + ctx, ...(earlier.length ? { held_files: [...earlier, ...pending.get(key).held_files] } : {}) });
   // No note before the status: its first row says it picks up where it left off.
   await begin(key, client);
@@ -1477,7 +1492,7 @@ async function sweepOnce() {
     const q = s.buttons_msg?.question && !s.muted && s.buttons_msg.ts;
     const after = q && await app.client.conversations.replies({ channel: s.channel, ts: s.thread_ts, oldest: q, limit: 200 }).then((r) => r.messages ?? [], () => null);
     if (q && !(after && lastBotSaid(after, q, botUserId))) {
-      const text = pauseAsk(s.owner);
+      const text = pauseAsk(s.asked_by ?? s.owner); // the person whose turn asked it
       await app.client.chat.postMessage({ channel: s.channel, thread_ts: s.thread_ts, text, blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text: `⏸ ${text}` }] }] }).catch(() => {});
     }
   }
@@ -1510,7 +1525,7 @@ async function steerAndAck(s, text, client, userId, ts, own = '') {
     return;
   }
   text = takeAside(s.key) + text;
-  if (userId && userId === s.owner) sessions.patch(s.key, { last_person_at: Date.now() }); // the owner wrote: a queued ship waits (shipAfterResume)
+  if (boss(s, userId)) sessions.patch(s.key, { last_person_at: Date.now() }); // the owner or an admin wrote: a queued ship waits (shipAfterResume)
   else if (userId && !prOk(s, userId)) sessions.patch(s.key, { off_list_at: Date.now() }); // their text must not reach a push (PRODUCT 5)
   sessions.patch(s.key, askerPatch(userId, userId && asksForPr(text)));
   // A tapped answer or an edit after the session ended (paused, Stop, a failure):
@@ -1530,7 +1545,7 @@ async function steerAndAck(s, text, client, userId, ts, own = '') {
     const queued = out.includes('queued');
     addAck(s.key, ts, queued);
     // 👀 says it was seen, ⏳ that it waits for this step; settle clears both. No message.
-    if (queued && userId && userId === s.owner) sessions.patch(s.key, { held: true }); // the turn that runs has not read it: its 'ship: pr' waits (askedShip)
+    if (queued && boss(s, userId)) sessions.patch(s.key, { held: true }); // the turn that runs has not read it: its 'ship: pr' waits (askedShip)
     if (queued && ts) await client.reactions.add({ channel: s.channel, timestamp: ts, name: 'hourglass_flowing_sand' }).catch(() => {});
     // The turn this started came after the last one's reply closed its status: open one.
     else if (!fresh(s.key)?.status_ts) await startStatus(fresh(s.key), 'Working').catch((e) => console.error('status', s.key, e.data?.error ?? e.message));
@@ -2080,8 +2095,8 @@ async function resumeToShip(s, client, what, repo, by) {
 async function shipAfterResume(key, what, ev) {
   const s = fresh(key);
   if (!s) return;
-  // Who tapped the ship that waited. A review round has no person.
-  const by = what === 'pr_auto' ? undefined : s.then_wrap_by ?? undefined;
+  // Who tapped the ship that waited, or the round's button (startRound); an automatic round has no person.
+  const by = s.then_wrap_by ?? undefined;
   // A review round updates the PR when it changed files and asked nothing; its reply says the rest.
   if (what === 'pr_auto') {
     const r = roundOutcome(ev, s.round_lines ?? 0), repo = s.then_wrap_repo ?? null;
@@ -3089,7 +3104,7 @@ async function autoRound(s, prev, cur) {
 // by: who tapped the round's button; the owner for an automatic round. A question at the round's end names them.
 // noteTs: the round's note, which becomes its status and then its result: one message, not two.
 async function startRound(s, text, ship = true, by = null, noteTs = null) {
-  const cur = fresh(s.key), wrap = { ...(ship ? { then_wrap: 'pr_auto', then_wrap_at: Date.now(), then_wrap_repo: s.repo ?? null, round_lines: 0 } : {}), ...(noteTs ? { round_note_ts: noteTs } : {}) };
+  const cur = fresh(s.key), wrap = { ...(ship ? { then_wrap: 'pr_auto', then_wrap_at: Date.now(), then_wrap_repo: s.repo ?? null, then_wrap_by: by, round_lines: 0 } : {}), ...(noteTs ? { round_note_ts: noteTs } : {}) };
   if (['paused', 'stopped', 'failed', 'pr_open'].includes(cur.state)) {
     if (sessions.get(cur.channel, cur.thread_ts)?.key !== cur.key || cur.stop_failed) return;
     sessions.patch(cur.key, { round_by: by ?? cur.owner });
