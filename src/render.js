@@ -406,7 +406,8 @@ export function render(key, ev) {
       const v = JSON.stringify({ key, n: ev.nonce, s: ev.sha });
       const deny = shown.length > 300 || raw.includes('`') || defuse(raw) !== raw;
       // ctl _asks_card: no team admin's own words in that turn named the action and its target.
-      const by = ev.who && ev.who !== 'host' ? `no team admin asked for it in ${esc(ev.who)}'s turn` : 'no admin asked for it in this turn';
+      // True for an admin's turn too: their message did not match this action and target.
+      const by = ev.who && ev.who !== 'host' ? `no team admin's message named this exact action in ${esc(ev.who)}'s turn` : 'no admin asked for it in this turn';
       return {
         text: `The agent asks to run ${plain(ask)}. Only a team admin can allow it.`,
         blocks: [

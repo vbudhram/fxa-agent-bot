@@ -9,7 +9,8 @@ export default {
     { A: '!pr', expect: { ephemeral: { to: 'A', match: /a team admin approved can open a PR/ }, noCtl: 'finish' } },
     // Diff is the owner's button; the admin takes it over.
     { ADMINX1: { tap: 'Diff' }, expect: { ctl: { cmd: 'diff', n: 1 } } },
-    { ADMINX1: { tap: 'Open PR' }, expect: { ctl: { cmd: 'finish', n: 1 } } },
+    // The admin's tap goes to the controller as the admin's: it is the consent to push to a person's PR.
+    { ADMINX1: { tap: 'Open PR' }, expect: { ctl: { cmd: 'finish', match: /"--admin","UADMINX1"/, n: 1 } } },
   ],
   judge: 'B and A are told who can open a PR; the admin opens it.',
 };

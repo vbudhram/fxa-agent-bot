@@ -1257,7 +1257,7 @@ async function bang(s, text, m, client) {
     const what = cmd === 'push' ? 'Push branch' : shipWhat(fresh(s.key), repo);
     const busy = await startWrap(s, client, what, m.user, undefined, repo);
     if (busy) { await note(busy); return; }
-    await (cmd === 'push' ? pushBranch(s, client, repo) : openPr(s, client, repo)).catch((e) => shipFailed(client, s, e, what));
+    await (cmd === 'push' ? pushBranch(s, client, repo, m.user) : openPr(s, client, repo, m.user)).catch((e) => shipFailed(client, s, e, what));
   } else if (cmd === 'rebase') {
     // The agent owns its git: it rebases and resolves; the host only pushes.
     if (steerOnly() || !readyToShip()) return;
@@ -1523,7 +1523,8 @@ async function steerAndAck(s, text, client, userId, ts, own = '') {
   const busyBefore = Boolean(fresh(s.key)?.status_ts);
   if (!busyBefore) await startStatus(s, 'Working').catch((e) => console.error('status', s.key, e.data?.error ?? e.message));
   try {
-    const out = await ctl.steer(s.key, text, userId ? await whoIs(client, userId) : null, wordsOf(s, userId, ts, own));
+    // A tap or a file with no text has no words: the admin's role still goes with it.
+    const out = await ctl.steer(s.key, text, userId ? await whoIs(client, userId) : null, wordsOf(s, userId, ts, own), mayConsent(s, userId));
     if (userId) await retireQuestion(s.key); // a person's reply answers any open question
     const queued = out.includes('queued');
     addAck(s.key, ts, queued);
@@ -2010,15 +2011,17 @@ async function shipFailed(client, s, e, what) {
   return fail(client, s, Object.assign(e, { wrap: what }));
 }
 // repo: the one repo of a team stack to ship; the controller refuses a stack's ship without it.
-async function openPr(s, client, repo) {
+// by: the person who tapped or typed it now. A queued ship has none.
+const shipAdmin = (s, by) => (mayConsent(s, by) ? by : undefined);
+async function openPr(s, client, repo, by) {
   // No note first: the tapped row already says what started, and the wrap-up's own status
   // shows its steps. The poll posts the PR link. A second Open PR updates that PR.
-  await ctl.finish(s.key, false, repo);
+  await ctl.finish(s.key, false, repo, shipAdmin(s, by));
 }
-async function pushBranch(s, client, repo) {
+async function pushBranch(s, client, repo, by) {
   const { ts } = await client.chat.postMessage({ channel: s.channel, thread_ts: s.thread_ts, text: `Pushing the branch${repo ? ` of ${repo}` : ''}. I write a commit title, run the safety checks, then push. This opens no PR, and the session stays open. The review runs when you open a PR.` });
   sessions.patch(s.key, { push_note_ts: ts });
-  await ctl.finish(s.key, true, repo);
+  await ctl.finish(s.key, true, repo, shipAdmin(s, by));
 }
 // A ship tap during a turn waits for the turn to end ready (shipAfterResume), not a raw controller refusal.
 function queueShip(s, body, what, repo) {
@@ -2033,7 +2036,7 @@ ownerAction('open_pr', async (s, client, action, body) => {
   const repo = valueRepo(action.value);
   if (queueShip(s, body, 'pr', repo)) return;
   if (!(await wrapTap(s, client, body, `${prView(fresh(s.key), repo)?.pr_url ? 'Update PR' : 'Open PR'}${repo ? ` · ${repo}` : ''}`, repo))) return;
-  await (ENDED.includes(fresh(s.key)?.state) ? resumeToShip(fresh(s.key), client, 'pr', repo) : openPr(s, client, repo))
+  await (ENDED.includes(fresh(s.key)?.state) ? resumeToShip(fresh(s.key), client, 'pr', repo) : openPr(s, client, repo, body.user.id))
     .catch((e) => shipFailed(client, s, e, prView(fresh(s.key), repo)?.pr_url ? 'Update PR' : 'Open PR'));
 });
 // Open N PRs on a stack: each changed repo that ships as a PR, one after another (one controller job).
@@ -2043,7 +2046,7 @@ ownerAction('open_prs', async (s, client, action, body) => {
   const repo = all.length === 1 ? all[0] : all;
   if (queueShip(s, body, 'pr', repo)) return;
   if (!(await wrapTap(s, client, body, shipWhat(fresh(s.key), repo), repo))) return;
-  await (ENDED.includes(fresh(s.key)?.state) ? resumeToShip(fresh(s.key), client, 'pr', repo) : openPr(s, client, repo))
+  await (ENDED.includes(fresh(s.key)?.state) ? resumeToShip(fresh(s.key), client, 'pr', repo) : openPr(s, client, repo, body.user.id))
     .catch((e) => shipFailed(client, s, e, shipWhat(fresh(s.key), repo)));
 });
 ownerAction('push_branch', async (s, client, action, body) => {
@@ -2052,7 +2055,7 @@ ownerAction('push_branch', async (s, client, action, body) => {
   if (prOpenFor(fresh(s.key), repo)) { await tapFns.get('open_pr')(s, client, action, body); return; }
   if (queueShip(s, body, 'push', repo)) return;
   if (!(await wrapTap(s, client, body, `Push branch${repo ? ` · ${repo}` : ''}`, repo))) return;
-  await (ENDED.includes(fresh(s.key)?.state) ? resumeToShip(fresh(s.key), client, 'push', repo) : pushBranch(s, client, repo))
+  await (ENDED.includes(fresh(s.key)?.state) ? resumeToShip(fresh(s.key), client, 'push', repo) : pushBranch(s, client, repo, body.user.id))
     .catch((e) => shipFailed(client, s, e, 'Push branch'));
 });
 // Open PR or Push on a paused or stopped session: resume it on a new runner, and

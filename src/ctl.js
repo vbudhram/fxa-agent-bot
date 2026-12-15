@@ -95,8 +95,9 @@ export const askStream = ({ id, prompt, thread, onStep }) => withFile(prompt, (f
   });
 }));
 
-export const steer = (key, message, who, words) => withFile(message, (f) => withFile(wordsFile(words), (wf) => run(['steer', key, '--message-file', f,
-  ...(words?.length ? ['--admin-words-file', wf] : []), ...(who?.name ? ['--from-name', who.name] : []), ...(who?.image ? ['--from-image', who.image] : [])])));
+// admin: a team admin's tap, which has no words.
+export const steer = (key, message, who, words, admin) => withFile(message, (f) => withFile(wordsFile(words), (wf) => run(['steer', key, '--message-file', f,
+  ...(words?.length ? ['--admin-words-file', wf] : admin ? ['--admin'] : []), ...(who?.name ? ['--from-name', who.name] : []), ...(who?.image ? ['--from-image', who.image] : [])])));
 
 // Returns { cursor, state, events: [{ type, text, ... }] }.
 export async function events(key, since) {
@@ -116,7 +117,8 @@ export async function media(key) {
 export const cleanup = (dir) => rm(dir, { recursive: true, force: true });
 // Starts the wrap-up in the background; events reports the PR or the failure.
 // repo: a stack's repo, or a list of them that the controller ships one after another.
-export const finish = (key, noPr = false, repo) => run(['finish', '--session', key, ...(noPr ? ['--no-pr'] : []), ...[repo ?? []].flat().flatMap((r) => ['--repo', r])], { timeout: 60_000 });
+// admin: the team admin who tapped or typed the ship, as the consent to push to a person's PR.
+export const finish = (key, noPr = false, repo, admin) => run(['finish', '--session', key, ...(noPr ? ['--no-pr'] : []), ...(admin ? ['--admin', admin] : []), ...[repo ?? []].flat().flatMap((r) => ['--repo', r])], { timeout: 60_000 });
 export const stop = (key) => run(['stop', key]);
 export const cost = async (key) => { try { return JSON.parse((await run(['session', 'cost', key], { timeout: 60_000 })).trim() || 'null'); } catch { return null; } };
 export const jiraCard = async (key) => { try { return JSON.parse((await run(['jira-card', key], { timeout: 30_000 })).trim() || 'null'); } catch { return null; } };
