@@ -1114,9 +1114,11 @@ async function stackCheckout(s, p, text, m, client, note, teams) {
   checkingOut.set(at, m.user);
   try { await checkout(s, p, text, m, client, note, teams); } finally { checkingOut.delete(at); }
 }
-async function checkout(s, p, text, m, client, note, teams) {
+async function checkout(s, p, text, m, client, note, teams, own = text) {
   const rest = text.replace(/^!stack\s+checkout\s+\S+/i, '').trim();
   const prompt = rest || `Continue ${p.url}. Read the PR and its review, and say what is left to do.`;
+  // The person's own message: a team admin's that names the PR is the consent to push to it (the controller checks).
+  const words = [{ user: m.user, ts: m.ts, text: own }];
   const found = await ctl.findPr(p.url).catch((e) => { console.error('find-pr', e.message); return null; });
   // An admin's checkout in someone else's thread keeps that owner; an admin's move keeps the PR's owner.
   const cur = s && fresh(s.key), keep = cur && boss(cur, m.user) ? cur.owner : undefined;
@@ -1126,7 +1128,7 @@ async function checkout(s, p, text, m, client, note, teams) {
     const old = sessions.all().find((x) => x.key === found.key);
     if (found.owner !== m.user && !adminOf(old, m.user)) { await note(`That PR is <@${found.owner}>'s work. Only they can move it here.`); return; }
     const key = sessions.newKey();
-    pending.set(key, { prompt, request: prompt, owner: keep ?? found.owner, team: old?.team ?? s?.team, channel: m.channel, thread_ts: m.thread_ts,
+    pending.set(key, { prompt, request: prompt, words, owner: keep ?? found.owner, team: old?.team ?? s?.team, channel: m.channel, thread_ts: m.thread_ts,
       resume_from: found.key, moved_from: found.key, runtime: old?.runtime || 'claude', resumed_profile: found.profile || undefined });
     await say({ channel: m.channel, thread_ts: m.thread_ts }, `Moving ${p.url} here: its branch, its work so far, and its PR card. The old thread stops following it.`);
     const link = await client.chat.getPermalink({ channel: m.channel, message_ts: m.thread_ts }).then((r) => r.permalink, () => null);
@@ -1145,7 +1147,7 @@ async function checkout(s, p, text, m, client, note, teams) {
   const slug = team.repos.find((r) => r.slug.toLowerCase() === p.slug.toLowerCase()).slug;
   const repos = (team.defaults ?? []).length ? [...new Set([...(team.defaults ?? []), slug])] : undefined;
   const key = sessions.newKey();
-  pending.set(key, { prompt, request: prompt, owner: keep ?? m.user, team: s?.team, channel: m.channel, thread_ts: m.thread_ts,
+  pending.set(key, { prompt, request: prompt, words, owner: keep ?? m.user, team: s?.team, channel: m.channel, thread_ts: m.thread_ts,
     profile: team.profile, repos, checkout: p.url, runtime: 'claude' });
   await say({ channel: m.channel, thread_ts: m.thread_ts }, `Continuing ${p.url} here, on its own branch. If someone else made it, I push to it only after they comment \`push ok\` on the PR.`);
   await begin(key, client);
@@ -1175,7 +1177,7 @@ async function autoCheckout(w, text, event, client, cur) {
     }
     // A checkout of a fork's PR is refused, and the refusal lost the request: start as usual, and tell the agent why.
     if (!found && await ctl.prFork(url).catch(() => false)) return `\n\n(Host note: ${url} is from a fork, so this session starts on the default branch and cannot push to that PR. Read the PR with the GitHub tools.)`;
-    await checkout(cur, { url, slug: w.slug }, `!stack checkout ${url} ${text}`, m, client, note, teams);
+    await checkout(cur, { url, slug: w.slug }, `!stack checkout ${url} ${text}`, m, client, note, teams, text);
     return true;
   } finally { checkingOut.delete(at); }
 }
