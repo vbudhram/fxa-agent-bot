@@ -368,6 +368,8 @@ async function begin(key, client) {
   if (prior?.buttons_msg && !rest.moved_from) pr.buttons_msg = prior.buttons_msg;
   // The team the resumed session ran as: the new record replaces the old one in this thread, and launch checks it.
   if (from) Object.assign(pr, { resumed_profile: from.profile ?? from.resumed_profile, turn_end_ts: from.turn_end_ts });
+  // A read-only session stays read-only on every way to resume it.
+  if (from?.read_only && rest.read_only === undefined) pr.read_only = from.read_only;
   // A round on a routine's PR: the thread stays a routine thread, and its tags get the PR hint.
   if (ofRoutine(from)) pr.routine_pr = { hint: 'pr' };
   sessions.put({ key, ...rest, ...pr, cursor: 0, state: 'queued', started_at: Date.now() });
@@ -413,7 +415,9 @@ async function followUp(s, message, text, client, route = text) {
   const pick = choice?.user === message.user ? { profile: choice.profile, repos: choice.repos, is_new: true } : {};
   // The owner with no await when the session has one, so the thread is reserved before anything else runs.
   pending.set(key, { prompt: text, request: text, route, owner: canOwn(s.channel, s.owner, pick.profile) ? s.owner : await ownerOf(client, s.channel, s.thread_ts, message.user, pick.profile), team: message.team ?? s.team, channel: s.channel,
-    thread_ts: s.thread_ts, runtime: 'claude', deadline: Date.now(), acks: message.acks ?? (message.ts ? [message.ts] : []), ...pick }); // a tap has no message to mark
+    thread_ts: s.thread_ts, runtime: 'claude', deadline: Date.now(), acks: message.acks ?? (message.ts ? [message.ts] : []), ...pick, // a tap has no message to mark
+    // The person's own message, never a tap: launch keeps only a team admin's.
+    words: message.ts && message.text ? [{ user: message.user, ts: message.ts, text: message.text }] : [] });
   const full = {};
   const ctx = await threadContext(client, { channel: s.channel, thread_ts: s.thread_ts, ts: message.ts, user: pending.get(key).owner }, { withBot: true, files: earlier, full });
   pending.set(key, { ...pending.get(key), prompt: text + ctx, held_files: [...earlier, ...own], own_files: own.length > 0, held_thread: full.text });
@@ -1149,7 +1153,8 @@ async function checkout(s, p, text, m, client, note, teams, own = text) {
   const key = sessions.newKey();
   pending.set(key, { prompt, request: prompt, words, owner: keep ?? m.user, team: s?.team, channel: m.channel, thread_ts: m.thread_ts,
     profile: team.profile, repos, checkout: p.url, runtime: 'claude' });
-  await say({ channel: m.channel, thread_ts: m.thread_ts }, `Continuing ${p.url} here, on its own branch. If someone else made it, I push to it only after they comment \`push ok\` on the PR.`);
+  const admin = isAdmin(team.profile, m.user);
+  await say({ channel: m.channel, thread_ts: m.thread_ts }, `Continuing ${p.url} here, on its own branch.${admin ? '' : ' If someone else made it, I push to it only after they or a team admin agree: they comment `push ok` on the PR, or a team admin asks here.'}`);
   await begin(key, client);
 }
 
