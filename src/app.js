@@ -1345,7 +1345,7 @@ async function bang(s, text, m, client) {
     await note(`<${watchUrl(process.env.DESKTOP_GATEWAY, s.channel, s.thread_ts)}|Watch the agent> in this thread: my output, read-only, updated every 5 s. The link stays the same after a pause.`);
   } else if (cmd === 'desktop') {
     if (ownerOnly()) return;
-    await desktopFor(s, client, note);
+    await desktopFor(s, client, note, m.user);
   } else if (cmd === 'plan') {
     // In the thread: the plan is how the change will be checked, which all its readers care about.
     const p = await ctl.plan(s.key);
@@ -1411,7 +1411,8 @@ async function resumePaused(s, text, client, extra = {}) {
 
 // The !desktop command and the Firefox button both start the desktop here.
 const desktopStarting = new Set();
-async function desktopFor(s, client, note) {
+// who: the person who asked, the owner or a team admin. The gateway admits only them.
+async function desktopFor(s, client, note, who = s.owner) {
   const cur = fresh(s.key);
   if (ENDED.includes(cur.state)) { await note('The sandbox is paused. Reply here to pick it up, then `!desktop`.'); return; }
   if (['queued', 'starting'].includes(cur.state)) { await note('The sandbox is still starting. Try `!desktop` again in a minute.'); return; }
@@ -1425,20 +1426,20 @@ async function desktopFor(s, client, note) {
   // Two setups at once collide on the runner's apt lock.
   if (desktopStarting.has(s.key)) { await note('The desktop is already starting; the link comes here in a moment.'); return; }
   // A person whose Slack email is not the Google account they sign in with.
-  const email = DESKTOP_EMAILS.get(s.owner) ?? await client.users.info({ user: s.owner }).then((r) => r.user?.profile?.email, () => null);
+  const email = DESKTOP_EMAILS.get(who) ?? await client.users.info({ user: who }).then((r) => r.user?.profile?.email, () => null);
   if (!email) { await note('I could not get your email from Slack, so I cannot open the desktop. Ask the FxAgent admin to add you to DESKTOP_EMAILS.'); return; }
   desktopStarting.add(s.key);
   try {
     let url = null;
-    // In the thread, not ephemeral: a phone often drops an ephemeral note. The gateway admits only the owner.
+    // In the thread, not ephemeral: a phone often drops an ephemeral note.
     const ts = await sayWhile(s, 'Starting the desktop… about a minute the first time.', async () => {
       url = await ctl.desktop(s.key, email).catch((e) => { console.error('desktop', s.key, e.stderr || e.message); return null; });
-      return url ? `<${url}|Open the desktop> for this session: ${what}. Only <@${s.owner}> can open it. It works until the session pauses. While the tab is open, the session stays awake, so close the tab when you are done.`
+      return url ? `<${url}|Open the desktop> for this session: ${what}. Only <@${who}> can open it. It works until the session pauses. While the tab is open, the session stays awake, so close the tab when you are done.`
         : 'The desktop did not start. Try `!desktop` again; if it fails twice, tell the FxAgent admin.';
     }).catch((e) => { console.error('desktop post', s.key, e.data?.error ?? e.message); return null; });
     if (url && ts) sessions.patch(s.key, { desktop_ts: ts });
-    // The email only to the owner, not in the thread.
-    if (url) await client.chat.postEphemeral({ channel: s.channel, thread_ts: s.thread_ts, user: s.owner, text: `Sign in with ${email}.` }).catch(() => {});
+    // The email only to that person, not in the thread.
+    if (url) await client.chat.postEphemeral({ channel: s.channel, thread_ts: s.thread_ts, user: who, text: `Sign in with ${email}.` }).catch(() => {});
   } finally { desktopStarting.delete(s.key); }
 }
 // The runner went, and the desktop link with it: say so on the link itself.
@@ -1861,7 +1862,7 @@ async function ownerTap(id, fn, body, action, client) {
 // 8: a one-line summary a phone can read, with the diff as a highlighted snippet.
 const working = (s, body, text) => app.client.chat.postEphemeral({ channel: s.channel, thread_ts: s.thread_ts, user: body.user.id, text }).catch(() => {});
 ownerAction('desktop', async (s, client, action, body) => {
-  await desktopFor(s, client, (t) => working(s, body, t));
+  await desktopFor(s, client, (t) => working(s, body, t), body.user.id);
 });
 ownerAction('diff', async (s, client, action, body) => {
   working(s, body, 'Getting the diff…');
