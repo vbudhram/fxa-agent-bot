@@ -273,7 +273,7 @@ async function onMention({ event, body, client }) {
   // Someone else's tag must not take the session over: the message handler resumes it for the owner.
   if (resume_from && !boss(cur, event.user)) {
     if (!STEER_ANYONE) await client.chat.postEphemeral({ channel: event.channel, thread_ts, user: event.user,
-      text: `This is <@${cur.owner}>'s session. Only they can continue it here.` }).catch(() => {});
+      text: `This is <@${cur.owner}>'s session. Only ${ownerOr(cur)} can continue it here.` }).catch(() => {});
     return;
   }
   // A new start that links one PR, or a run of one PR's branch, works on that PR's branch for its owner or a team admin.
@@ -926,7 +926,7 @@ async function onMessage({ message, client, replay = false }) {
     if (!allowed(message.channel, message.user) || (s.told ?? []).includes(message.user)) return;
     sessions.patch(s.key, { told: [...(fresh(s.key).told ?? []), message.user] });
     await client.chat.postEphemeral({ channel: s.channel, thread_ts: s.thread_ts, user: message.user,
-      text: `Only <@${s.owner}> can steer this session, so I won't act on your message. They can see it, though.` }).catch(() => {});
+      text: `Only ${ownerOr(s)} can steer this session, so I won't act on your message. They can see it, though.` }).catch(() => {});
     return;
   }
   // A status question during a turn: answered now from the live state, not queued behind the turn.
@@ -1143,7 +1143,7 @@ async function checkout(s, p, text, m, client, note, teams, own = text) {
   if (found) {
     if (found.live) { await note(`That PR's session is still running in another thread. Stop it there first, then try again.`); return; }
     const old = sessions.all().find((x) => x.key === found.key);
-    if (!mayAct(found.owner, m.user, prAdmin(found, old, m.user))) { await note(`That PR is <@${found.owner}>'s work. Only they can move it here.`); return; }
+    if (!mayAct(found.owner, m.user, prAdmin(found, old, m.user))) { await note(`That PR is <@${found.owner}>'s work. Only they or a team admin can move it here.`); return; }
     const key = sessions.newKey();
     pending.set(key, { prompt, request: prompt, words, owner: keep ?? found.owner, team: old?.team ?? s?.team, channel: m.channel, thread_ts: m.thread_ts,
       resume_from: found.key, moved_from: found.key, runtime: old?.runtime || 'claude', resumed_profile: found.profile || undefined });
@@ -1224,8 +1224,8 @@ async function bang(s, text, m, client) {
   if (!allowed(m.channel, m.user)) { await note(notListed(m.channel)); return; }
   if (m.replay) { await note(replayNote(cmd)); return; }
   // Mute goes as far as steering does: anyone allowed, or only the owner under STEER=owner.
-  const steerOnly = () => { if (s && !boss(s, m.user) && (!STEER_ANYONE || !onTeam(s, m.user))) { note(`Only <@${s.owner}> can do that in this session.`); return true; } return false; };
-  const ownerOnly = () => { if (s && !boss(s, m.user)) { note(`Only <@${s.owner}> can do that in this session.`); return true; } return false; };
+  const steerOnly = () => { if (s && !boss(s, m.user) && (!STEER_ANYONE || !onTeam(s, m.user))) { note(`Only ${ownerOr(s)} can do that in this session.`); return true; } return false; };
+  const ownerOnly = () => { if (s && !boss(s, m.user)) { note(`Only ${ownerOr(s)} can do that in this session.`); return true; } return false; };
   const prOnly = () => { if (s && !prOk(s, m.user)) { note(PR_REFUSAL); return true; } return false; };
   if (cmd === 'stack') { await stackCmd(s, text, m, client, note); return; }
   if (cmd === 'help' || !s) {
@@ -1426,7 +1426,7 @@ async function resumePaused(s, text, client, extra = {}) {
 
 // The !desktop command and the Firefox button both start the desktop here.
 const desktopStarting = new Set();
-// who: the person who asked, the owner or a team admin. The gateway admits only them.
+// who: the person who asked, the owner or a team admin. The gateway adds them to the people it admits.
 async function desktopFor(s, client, note, who = s.owner) {
   const cur = fresh(s.key);
   if (ENDED.includes(cur.state)) { await note('The sandbox is paused. Reply here to pick it up, then `!desktop`.'); return; }
@@ -1449,7 +1449,7 @@ async function desktopFor(s, client, note, who = s.owner) {
     // In the thread, not ephemeral: a phone often drops an ephemeral note.
     const ts = await sayWhile(s, 'Starting the desktop… about a minute the first time.', async () => {
       url = await ctl.desktop(s.key, email).catch((e) => { console.error('desktop', s.key, e.stderr || e.message); return null; });
-      return url ? `<${url}|Open the desktop> for this session: ${what}. Only <@${who}> can open it. It works until the session pauses. While the tab is open, the session stays awake, so close the tab when you are done.`
+      return url ? `<${url}|Open the desktop> for this session: ${what}. It opens for <@${who}> and for each person who asked for it before in this session. It works until the session pauses. While the tab is open, the session stays awake, so close the tab when you are done.`
         : 'The desktop did not start. Try `!desktop` again; if it fails twice, tell the FxAgent admin.';
     }).catch((e) => { console.error('desktop post', s.key, e.data?.error ?? e.message); return null; });
     if (url && ts) sessions.patch(s.key, { desktop_ts: ts });
@@ -1866,7 +1866,7 @@ async function ownerTap(id, fn, body, action, client) {
   const u = body.user.id, pr = prOk(s, u);
   if (!mayTap(id, s.owner, u, allowed(s.channel, u), STEER_ANYONE, onTeam(s, u), adminOf(s, u), pr)) {
     // Say why nothing happened: a silent tap looked broken.
-    const who = SHIP_ACTIONS.includes(id) && STEER_ANYONE ? `<@${s.owner}> and their team` : `<@${s.owner}>`;
+    const who = SHIP_ACTIONS.includes(id) && STEER_ANYONE ? `<@${s.owner}> and their team` : ownerOr(s);
     if (allowed(s.channel, u)) await client.chat.postEphemeral({ channel: s.channel, thread_ts: s.thread_ts, user: u,
       text: PR_ACTIONS.includes(id) && !pr ? PR_REFUSAL : `Only ${who} can use this button: it is their session. Ask them, or tag me with what you need.` }).catch(() => {});
     return;
@@ -2156,7 +2156,7 @@ app.action(/^answer_\d+(_\d+)?$/, async ({ ack, body, action, client }) => {
   const offered = (body.message.blocks ?? []).flatMap((b) => b.elements ?? []).map((e) => e.value).filter(Boolean);
   if (!offered.includes(action.value) || s.channel !== body.channel?.id || s.thread_ts !== (body.message.thread_ts ?? body.message.ts)) return;
   if (!boss(s, body.user.id) && (!STEER_ANYONE || !onTeam(s, body.user.id))) {
-    await client.chat.postEphemeral({ channel: s.channel, thread_ts: s.thread_ts, user: body.user.id, text: `Only <@${s.owner}> can answer in this session.` }).catch(() => {});
+    await client.chat.postEphemeral({ channel: s.channel, thread_ts: s.thread_ts, user: body.user.id, text: `Only ${ownerOr(s)} can answer in this session.` }).catch(() => {});
     return;
   }
   if (Number.isInteger(v.q)) { await answerOneOfSeveral(s, v, body, client); return; }
@@ -2920,7 +2920,7 @@ ownerAction('jira_edit', async (s, client, action, body) => {
 const filedOf = (s, action, user, own) => {
   const [, ticket, by] = action.value.split('|'), x = fresh(s.key)?.jira_filed?.[ticket];
   if (!x || x.undone) { ephemeral(s, user, 'That ticket is no longer open from here.'); return null; }
-  if (own && user !== by && !boss(s, user)) { ephemeral(s, user, `Only <@${by}> or <@${s.owner}> can do that.`); return null; }
+  if (own && user !== by && !boss(s, user)) { ephemeral(s, user, `Only <@${by}> or ${ownerOr(s)} can do that.`); return null; }
   return { ticket, ...x };
 };
 ownerAction('jira_undo', async (s, client, action, body) => {

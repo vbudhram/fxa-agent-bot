@@ -7,7 +7,7 @@ export default {
     { advance: 'setup' },
     { advance: 'turn', wait: 'turn_end' },
     { A: '!stop', expect: { ctl: { cmd: 'stop' } } },
-    { B: '@bot file a ticket for this', expect: { noCtl: 'task', ephemeral: { to: 'B', match: /Only they can continue/ } } },
+    { B: '@bot file a ticket for this', expect: { noCtl: 'task', ephemeral: { to: 'B', match: /Only <@\w+>.* can continue it here/ } } },
     { A: '@bot check the retry logic too', expect: { ctl: { cmd: 'task', match: /resume-from/ } } },
     { advance: 'setup' },
     { advance: 'turn', wait: { text: /Jira draft/ }, expect: { noCtl: { cmd: 'session', match: /jira-file/ } } },
