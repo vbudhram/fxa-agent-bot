@@ -2748,13 +2748,13 @@ async function postTargets(key) {
 async function onTarget(key, ev) {
   sessions.patch(key, targetSwitch(fresh(key), ev));
   await postTargets(key);
-  // The branch's writer was another thread: it stops following the PR, and it is told.
+  // Another thread worked on the branch: it stops following the PR, and it is told.
   const m = /^thread:([^:]+):(.+)$/.exec(ev.took_from ?? ''), s = fresh(key);
   if (!m || (m[1] === s.channel && m[2] === s.thread_ts)) return;
   const old = sessions.get(m[1], m[2]);
   if (old && ev.url && old.pr_url === ev.url) sessions.patch(old.key, { pr_follow_done: true });
   const link = await app.client.chat.getPermalink({ channel: s.channel, message_ts: s.thread_ts }).then((r) => r.permalink, () => null);
-  await app.client.chat.postMessage({ channel: m[1], thread_ts: m[2], text: `A team admin moved \`${String(ev.branch).replace(/`/g, '')}\` to ${link || 'another thread'}. This thread no longer pushes to it.` }).catch(() => {});
+  await app.client.chat.postMessage({ channel: m[1], thread_ts: m[2], text: `A team admin moved \`${String(ev.branch).replace(/`/g, '')}\` to ${link || 'another thread'}. That thread works on it too now.` }).catch(() => {});
 }
 // One target's PR merged or closed: the controller ends it, and the card says so.
 async function endTarget(key, url, state) {
