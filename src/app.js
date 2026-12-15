@@ -1252,7 +1252,7 @@ async function bang(s, text, m, client) {
       if (!all.length) { await note('No repo that ships as a PR has changes, so there is nothing to open. Use `!diff`.'); return; }
       repo = all.length === 1 ? all[0] : all;
     }
-    if (ENDED.includes(fresh(s.key).state)) { await resumeToShip(fresh(s.key), client, cmd === 'push' ? 'push' : 'pr', repo); return; }
+    if (ENDED.includes(fresh(s.key).state)) { await resumeToShip(fresh(s.key), client, cmd === 'push' ? 'push' : 'pr', repo, m.user); return; }
     if (!readyToShip()) return;
     const what = cmd === 'push' ? 'Push branch' : shipWhat(fresh(s.key), repo);
     const busy = await startWrap(s, client, what, m.user, undefined, repo);
@@ -2027,7 +2027,7 @@ async function pushBranch(s, client, repo, by) {
 function queueShip(s, body, what, repo) {
   const cur = fresh(s.key);
   if (cur?.state !== 'active' || !cur.status_ts) return false;
-  sessions.patch(s.key, { then_wrap: what, then_wrap_at: Date.now(), then_wrap_repo: repo ?? null });
+  sessions.patch(s.key, { then_wrap: what, then_wrap_at: Date.now(), then_wrap_repo: repo ?? null, then_wrap_by: body.user.id });
   const verb = what === 'push' ? 'push the branch' : shipWhat(cur, repo) === 'Update PR' ? 'update the PR' : 'open the PR';
   working(s, body, `I am still working. When I finish, I will ${verb} if the work is ready.`);
   return true;
@@ -2036,7 +2036,7 @@ ownerAction('open_pr', async (s, client, action, body) => {
   const repo = valueRepo(action.value);
   if (queueShip(s, body, 'pr', repo)) return;
   if (!(await wrapTap(s, client, body, `${prView(fresh(s.key), repo)?.pr_url ? 'Update PR' : 'Open PR'}${repo ? ` · ${repo}` : ''}`, repo))) return;
-  await (ENDED.includes(fresh(s.key)?.state) ? resumeToShip(fresh(s.key), client, 'pr', repo) : openPr(s, client, repo, body.user.id))
+  await (ENDED.includes(fresh(s.key)?.state) ? resumeToShip(fresh(s.key), client, 'pr', repo, body.user.id) : openPr(s, client, repo, body.user.id))
     .catch((e) => shipFailed(client, s, e, prView(fresh(s.key), repo)?.pr_url ? 'Update PR' : 'Open PR'));
 });
 // Open N PRs on a stack: each changed repo that ships as a PR, one after another (one controller job).
@@ -2046,7 +2046,7 @@ ownerAction('open_prs', async (s, client, action, body) => {
   const repo = all.length === 1 ? all[0] : all;
   if (queueShip(s, body, 'pr', repo)) return;
   if (!(await wrapTap(s, client, body, shipWhat(fresh(s.key), repo), repo))) return;
-  await (ENDED.includes(fresh(s.key)?.state) ? resumeToShip(fresh(s.key), client, 'pr', repo) : openPr(s, client, repo, body.user.id))
+  await (ENDED.includes(fresh(s.key)?.state) ? resumeToShip(fresh(s.key), client, 'pr', repo, body.user.id) : openPr(s, client, repo, body.user.id))
     .catch((e) => shipFailed(client, s, e, shipWhat(fresh(s.key), repo)));
 });
 ownerAction('push_branch', async (s, client, action, body) => {
@@ -2055,13 +2055,13 @@ ownerAction('push_branch', async (s, client, action, body) => {
   if (prOpenFor(fresh(s.key), repo)) { await tapFns.get('open_pr')(s, client, action, body); return; }
   if (queueShip(s, body, 'push', repo)) return;
   if (!(await wrapTap(s, client, body, `Push branch${repo ? ` · ${repo}` : ''}`, repo))) return;
-  await (ENDED.includes(fresh(s.key)?.state) ? resumeToShip(fresh(s.key), client, 'push', repo) : pushBranch(s, client, repo, body.user.id))
+  await (ENDED.includes(fresh(s.key)?.state) ? resumeToShip(fresh(s.key), client, 'push', repo, body.user.id) : pushBranch(s, client, repo, body.user.id))
     .catch((e) => shipFailed(client, s, e, 'Push branch'));
 });
 // Open PR or Push on a paused or stopped session: resume it on a new runner, and
 // ship once its first turn says the work carried over (shipAfterResume).
 const ENDED = ['paused', 'stopped', 'failed'];
-async function resumeToShip(s, client, what, repo) {
+async function resumeToShip(s, client, what, repo, by) {
   // The PR's state now, not the follower's last look, which can be minutes or days old.
   const v = prView(s, repo);
   const st = v.pr_url ? (await ctl.prStatus(s.key, repo))?.state ?? v.pr_seen?.state : null;
@@ -2074,11 +2074,13 @@ async function resumeToShip(s, client, what, repo) {
     return;
   }
   await resumePaused(s, `The engineer tapped ${what === 'push' ? 'Push branch' : shipWhat(s, repo)}. Run git status and check that your work carried over. Say so in one line, and end with 'status: ready' if it did. The host then ships it.`,
-    client, { then_wrap: what, then_wrap_at: Date.now(), then_wrap_repo: repo ?? null });
+    client, { then_wrap: what, then_wrap_at: Date.now(), then_wrap_repo: repo ?? null, then_wrap_by: by ?? null });
 }
 async function shipAfterResume(key, what, ev) {
   const s = fresh(key);
   if (!s) return;
+  // Who tapped the ship that waited. A review round has no person.
+  const by = what === 'pr_auto' ? undefined : s.then_wrap_by ?? undefined;
   // A review round updates the PR when it changed files and asked nothing; its reply says the rest.
   if (what === 'pr_auto') {
     const r = roundOutcome(ev, s.round_lines ?? 0), repo = s.then_wrap_repo ?? null;
@@ -2097,8 +2099,8 @@ async function shipAfterResume(key, what, ev) {
     await postMsg(key, { text: `I did not ${verb}: my reply above says why. Tap ${label} again when it is ready.` });
     return;
   }
-  if (await startWrap(s, app.client, label, s.owner, undefined, repo)) return;
-  await (what === 'push' ? pushBranch(s, app.client, repo) : openPr(s, app.client, repo))
+  if (await startWrap(s, app.client, label, by ?? s.owner, undefined, repo)) return;
+  await (what === 'push' ? pushBranch(s, app.client, repo, by) : openPr(s, app.client, repo, by))
     .catch((e) => shipFailed(app.client, s, e, label));
 }
 // The person asked for the PR in words and the agent wrote 'ship: pr' (askedShip): the same path as !pr.
