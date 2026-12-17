@@ -9,7 +9,7 @@ const ID = { name: /^[a-z][a-z0-9-]{1,30}$/, user: /^[UW][A-Z0-9]{6,}$/, channel
   site: /^https:\/\/[a-z0-9-]+\.atlassian\.net$/, slug: /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/ };
 const only = (v, re) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && re.test(x)) : []);
 const one = (v, re) => (typeof v === 'string' && re.test(v) ? v : '');
-let cache = { file: '', mtime: -1, teams: {} };
+let cache = { file: '', mtime: -1, teams: {}, disabled: [] };
 
 export const indexFile = (env = process.env) =>
   env.FXA_TEAMS_INDEX || join(env.FXA_TEAMS_DIR || join(homedir(), '.claude', 'state', 'teams'), 'index.json');
@@ -36,16 +36,20 @@ function clean(index) {
 export function teamIndex(env = process.env, fs = { statSync, readFileSync }) {
   const file = indexFile(env);
   let mtime;
-  try { mtime = fs.statSync(file).mtimeMs; } catch { cache = { file, mtime: -1, teams: {} }; return cache.teams; }
+  try { mtime = fs.statSync(file).mtimeMs; } catch { cache = { file, mtime: -1, teams: {}, disabled: [] }; return cache.teams; }
   if (file === cache.file && mtime === cache.mtime) return cache.teams;
   try {
-    cache = { file, mtime, teams: clean(JSON.parse(fs.readFileSync(file, 'utf8'))) };
+    const index = JSON.parse(fs.readFileSync(file, 'utf8'));
+    cache = { file, mtime, teams: clean(index), disabled: only(index?.disabled, ID.user) };
   } catch (e) {
     console.error('teams index', file, e.message);
-    cache = { file, mtime, teams: file === cache.file ? cache.teams : {} };
+    cache = { file, mtime, teams: file === cache.file ? cache.teams : {}, disabled: file === cache.file ? cache.disabled : [] };
   }
   return cache.teams;
 }
+
+// A user the dashboard's Users page disabled: the bot answers them nowhere, whatever env list names them.
+export const disabledUser = (user, env = process.env) => (teamIndex(env), cache.disabled.includes(user));
 
 // The channels that record teams bind: the bot answers there as in ALLOWED_CHANNELS.
 // The automatic fix rounds a team's PR gets: pr.review_rounds, 2 for a team with no record.

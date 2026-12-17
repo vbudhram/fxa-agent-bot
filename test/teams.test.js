@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { teamIndex, teamChannels, reviewRounds, teamMember, channelTeam } from '../src/teams.js';
+import { teamIndex, teamChannels, reviewRounds, teamMember, channelTeam, disabledUser } from '../src/teams.js';
 import { mayStart, resolveProfile, askAdmins } from '../src/profile.js';
 import { teamsFor } from '../src/stack.js';
 
@@ -118,6 +118,13 @@ test('a person an active record lists passes the user list; a draft, a disabled 
   assert.equal(teamMember('U0OTHER1', env), false, 'an open team does not open the bot to everyone');
 });
 
+test("a disabled user is no team's member, and the list reads again with no restart", () => {
+  writeFileSync(file, JSON.stringify({ schema: 1, teams: { rusty: rusty() }, disabled: ['U0RUSTY1', 'bad'] })); utimesSync(file, tick, tick); tick += 1;
+  assert.deepEqual(['U0RUSTY1', 'U0OTHER1'].map((u) => disabledUser(u, env)), [true, false]);
+  write({ rusty: rusty() });
+  assert.equal(disabledUser('U0RUSTY1', env), false);
+});
+
 test('a refusal names the admins of an active team, 3 at most, and where they add people', () => {
   write({ rusty: rusty({ admins: ['U0ADMIN1', 'U0ADMIN2', 'U0ADMIN3', 'U0ADMIN4'] }) });
   const e = resolveProfile({ text: 'hi', channel: 'C0RUSTY1', user: 'U0OTHER1', env }).error;
@@ -139,7 +146,7 @@ test('a refusal keeps the old text for a team with no admins, a team that is not
 test("app.js lets a record's people past ALLOWED_USERS on each check, and keeps the channel and gate checks", async () => {
   const { readFileSync } = await import('node:fs');
   const app = readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
-  assert.match(app, /const listed = \(user\) => USERS\.includes\('\*'\) \|\| USERS\.includes\(user\) \|\| teamMember\(user\);/);
+  assert.match(app, /const listed = \(user\) => !disabledUser\(user\) && \(USERS\.includes\('\*'\) \|\| USERS\.includes\(user\) \|\| teamMember\(user\)\);/);
   assert.match(app, /const allowed = \(channel, user\) => inChannels\(channel\) && listed\(user\) && gateAllows\(GATES, gateMembers, channel, user\);/);
 });
 

@@ -14,7 +14,7 @@ import { statusMessage } from './status.js';
 import { pollEvery, reachable, missed, replayMark, replayable, mediaDue, mediaSettled } from './poll.js';
 import * as unfurl from './unfurl.js';
 import { resolveProfile, mayStart, isAdmin, mayOpenPr, askAdmins, defaultTeam, teamPeople } from './profile.js';
-import { teamChannels, reviewRounds, teamMember, channelTeam, isDefaultTeam, teamProject, teamSite, repoTeam } from './teams.js';
+import { teamChannels, reviewRounds, teamMember, channelTeam, isDefaultTeam, teamProject, teamSite, repoTeam, disabledUser } from './teams.js';
 import { JIRA_URL, SENTRY_URL, DEFAULT_REPO } from './operator.js';
 import { ROUTINES_ENV, TICK_MS, NO_CHANNEL, inFlightGuard, muted, mutedReply, pollChannels, pollUsers } from './routines.js';
 import { ingest } from './db.js';
@@ -104,7 +104,7 @@ const fromBot = (m) => Boolean(m?.bot_id) && !(process.env.DRIVER_APP_ID && m.ap
 // A team record's channels count as allowed ones: a new team's channel needs no restart.
 const inChannels = (channel) => CHANNELS.includes(channel) || teamChannels().includes(channel);
 const unwatchedSaid = new Set(); // channel:thread where the not-watched reply went, once each
-const listed = (user) => USERS.includes('*') || USERS.includes(user) || teamMember(user);
+const listed = (user) => !disabledUser(user) && (USERS.includes('*') || USERS.includes(user) || teamMember(user));
 const allowed = (channel, user) => inChannels(channel) && listed(user) && gateAllows(GATES, gateMembers, channel, user);
 const notListed = (channel) => `Sorry, you're not on the list of people who can use the agent here.${askAdmins(channelTeam(channel))}`;
 // The session's owner, or someone on its team: only they may steer, answer, interrupt or resume it. The channel gate
