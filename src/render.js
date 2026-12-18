@@ -854,6 +854,8 @@ const fixLabel = (f) => (/^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$/.test(String(f?.l
 const prRef = (f) => (/^\d+$/.test(String(f?.pr ?? '')) ? (gh(f.url) ? `<${f.url}|#${f.pr}>` : `#${f.pr}`) : 'the PR');
 const sha7 = (f) => (/^[0-9a-f]{7,40}$/.test(String(f?.sha ?? '')) ? f.sha.slice(0, 7) : '');
 const TRIGGER = { blender: () => 'BLEnder gave up', label: (a) => `label by ${a}`, manual: (a) => `Run now by ${a}` };
+// A PR review run (on pr-comment): the asker is a GitHub login ctl checked; the review itself goes on the PR.
+export const reviewStart = (r) => `Review of ${prRef(r.review)} started, asked by ${/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(r.review?.by ?? '')) ? r.review.by : 'someone'} on GitHub.`;
 export function fixStart(r) {
   const f = r.fix ?? {}, pkg = /^[@a-z0-9._/-]{1,80}$/.test(String(f.package ?? '')) ? ` (${f.package})` : '';
   const how = TRIGGER[r.trigger]?.(esc(String(f.actor ?? 'someone').slice(0, 60)));

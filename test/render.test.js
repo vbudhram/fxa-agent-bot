@@ -735,6 +735,12 @@ test('the Diff message counts files from a plain unified diff too', async () => 
   assert.equal(diffStat('diff --git a/x b/x\n--- a/x\n+++ b/x\n-a\n+b\ndiff --git a/y b/y\n--- a/y\n+++ b/y\n+c\n'), '2 files changed, +2 −1');
 });
 
+test('review start: the PR link and the asker, and a bad asker or link is not shown', async () => {
+  const { reviewStart } = await import('../src/render.js');
+  assert.equal(reviewStart({ review: { pr: 7, url: 'https://github.com/example/app/pull/7', by: 'writer1' } }), 'Review of <https://github.com/example/app/pull/7|#7> started, asked by writer1 on GitHub.');
+  assert.equal(reviewStart({ review: { pr: 7, url: 'https://evil.example/7', by: '<!channel>' } }), 'Review of #7 started, asked by someone on GitHub.');
+});
+
 test('investigation texts: a posted run gives one link line, and every other end names no report in Slack', async () => {
   const { invStart, invEnd, invEndLine } = await import('../src/render.js');
   const v = { key: 'FXA-123', url: 'https://example.atlassian.net/browse/FXA-123' }, n = `<${v.url}|FXA-123>`;

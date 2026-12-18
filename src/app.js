@@ -27,7 +27,7 @@ import { defuse, watchUrl, threadLine, threadStarter, endWord, appText, appLabel
 import * as cards from './cards.js';
 import { forBotFromOthers, tippedInThread, othersIn, isCopilot, copilotNote, copilotRound, ciRound, spokeSincePush, roundOutcome, reviewNudge, reviewRound, reviewNote, roundAsk, pauseAsk, lastBotSaid, readyNote, prBodyNote } from './render.js';
 import { randomBytes } from 'node:crypto';
-import { routineStart, routineSkip, routineEnd, routineEndLine, routineReportPlan, routineFoot, routineHint, routineLabel, fixStart, fixEnd, fixEndLine, fixSkip, invStart, invEnd, invEndLine } from './render.js';
+import { routineStart, routineSkip, routineEnd, routineEndLine, routineReportPlan, routineFoot, routineHint, routineLabel, fixStart, fixEnd, fixEndLine, fixSkip, invStart, invEnd, invEndLine, reviewStart } from './render.js';
 import { render, rateLimitLine, startCard, md, buttons, RUNTIMES, operatorProblem, diffStat, summaryLine, prChanges, settleMergeable, prEndedNote, ciNote, homeView, planLines, errorDigest, errorsToDm, HELP, closestCommand, helpFor, desktopWhat, logWord, shCmd, replayNote, toSomeoneElse, asideBlock, REBASE_PROMPT, operatorNext, fileRefs, distinctFiles, maskUpload, slackArgs, LOST_REPLY, mediaKind, mediaUpload, PAUSE_ASK } from './render.js';
 
 const { App } = bolt;
@@ -3249,7 +3249,7 @@ async function routineEvent(key, ev) {
 async function startRoutine(r) {
   // No channel (D32): the same path, in NO_CHANNEL, where every Slack call does nothing.
   r = { ...r, channel: r.channel || NO_CHANNEL };
-  const start = await app.client.chat.postMessage({ channel: r.channel, text: r.investigate ? invStart(r) : r.fix ? fixStart(r) : routineStart(r) }).catch((e) => ({ error: e.data?.error ?? e.message }));
+  const start = await app.client.chat.postMessage({ channel: r.channel, text: r.investigate ? invStart(r) : r.review ? reviewStart(r) : r.fix ? fixStart(r) : routineStart(r) }).catch((e) => ({ error: e.data?.error ?? e.message }));
   if (!start.ts) return refuseRoutine(r, `the start message did not post in ${r.channel}: ${start.error}`);
   const key = sessions.newKey();
   // owner: the run's sentinel (D26), so nobody has owner buttons; the session's live status goes in this thread.
