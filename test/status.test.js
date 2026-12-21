@@ -26,6 +26,12 @@ test('a finished turn with no steps is one small line, with no empty panel', () 
   assert.deepEqual(doneBlock('Worked for 8s', [], 'k'), { type: 'context', elements: [{ type: 'mrkdwn', text: 'Worked for 8s' }] });
 });
 
+test('the files and tests are the panel\'s last line, so the title fits a phone', () => {
+  const d = doneBlock('Worked for 8s · 2 steps', ['✓ a'], 'k', '3 files (+6 −2)');
+  assert.equal(d.title.text, 'Worked for 8s · 2 steps');
+  assert.deepEqual(text(d), ['✓ a', '3 files (+6 −2)']);
+});
+
 test('a long list folds its oldest done rows only', () => {
   const done = Array.from({ length: 20 }, (_, i) => `✓ Step ${i}`);
   const r = foldRows([...done, '› Now', '○ Next']);

@@ -26,5 +26,6 @@ export function statusMessage({ title, sub = '', rows = [], id = 'status' }) {
   return { text, blocks: [panel(title, sub, foldRows(rows), `status-${id}`, false)] };
 }
 // The finished turn: its panel, folded, or one small line when it had no steps to open.
-export const doneBlock = (summary, rows, id) => (rows.length ? panel(summary, '', rows, `done-${id}`, true)
-  : { type: 'context', elements: [{ type: 'mrkdwn', text: summary }] });
+// extra (files, tests) is the panel's last line: a phone cuts a longer title.
+export const doneBlock = (summary, rows, id, extra = '') => (rows.length ? panel(summary, '', extra ? [...rows, extra] : rows, `done-${id}`, true)
+  : { type: 'context', elements: [{ type: 'mrkdwn', text: [summary, extra].filter(Boolean).join(' · ') }] });

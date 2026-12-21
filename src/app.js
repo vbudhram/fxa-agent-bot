@@ -1630,9 +1630,9 @@ const unsent = new Map(); // key → steps not yet shown in the status
 // status_kind: a field old records may hold ('stream' or 'line'); nothing reads it, and a clear drops it.
 const STATUS_CLEAR = { status_ts: null, status_kind: null, busy_since: null, last_act: null, last_detail: null, last_step: null, step_n: null, task_n: null, cur_kind: null, cur_count: null, cur_label: null, cur_since: null, cur_lines: null, title_at: null, rows_done: null, interrupted: null, wrap_done: null, wrap_by: null, boot_row: null, status_below: null, moved_at: null };
 // The finished turn's panel, folded: every work row, ticked. A step that came after the last edit counts too.
-const donePanel = (s, summary) => {
+const donePanel = (s, summary, extra) => {
   const r = live.advanceRows(s, unsent.get(s.key) ?? []), rows = [...(s.boot_row ? [s.boot_row] : []), ...live.lineRows(liveTurn.get(s.key)?.st, r, Date.now(), true)];
-  return doneBlock(summary, rows, `${s.key}-${s.status_opened_at ?? s.busy_since}`);
+  return doneBlock(summary, rows, `${s.key}-${s.status_opened_at ?? s.busy_since}`, extra);
 };
 const turnSummary = (s, word) => {
   const n = s.step_n ?? 0, took = secs(Date.now() - (s.busy_since ?? Date.now()));
@@ -1658,13 +1658,13 @@ const finishTurn = (key, msg, ev) => serial(key, async function finishTurn() {
   const actions = (msg.blocks ?? []).filter((b) => b.type === 'actions' || b.block_id === 'answer_hint');
   // The reply takes the status message's place: one message per turn.
   if (s.status_ts) {
-    const summary = withLive(key, turnSummary(s, 'Done'));
+    const lt = liveTurn.get(key), extra = lt ? live.summary(lt.st) : '';
     // The rendered answer and, for a question, its options lists; the buttons follow.
     const body = (msg.blocks ?? []).filter((b) => b.type !== 'actions' && b.block_id !== 'answer_hint');
     if (!body.length) body.push(md(ev.text || EMPTY_FALLBACK));
     try {
       // Rewrite the finished status: summary, answer, and this turn's buttons.
-      const kept = [donePanel(s, summary), ...body];
+      const kept = [donePanel(s, turnSummary(s, 'Done'), extra), ...body];
       liveTurn.delete(key);
       // The answer's own order: with several questions, each row of buttons sits
       // under its question, not all together at the end.
@@ -1726,7 +1726,6 @@ const LIVE_EVENTS = new Set(['todos', 'edit', 'diffstat', 'subagent_start', 'too
 const liveTurn = new Map();
 const newLive = () => ({ st: live.start() });
 const liveOf = (key) => { if (!liveTurn.has(key)) liveTurn.set(key, newLive()); return liveTurn.get(key); };
-const withLive = (key, summary) => { const lt = liveTurn.get(key), x = lt ? live.summary(lt.st) : ''; return x ? `${summary} · ${x}` : summary; };
 function ensureWatch(key) {
   if (watchers.has(key)) return;
   const w = ctl.watch(key, (ev) => {
