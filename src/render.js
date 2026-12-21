@@ -467,18 +467,19 @@ export function phase(step) {
   return { kind: 'shell', label: 'Running commands', detail: cmd };
 }
 
-// The checklist stage a step belongs to. Coarser than phase(): the agent flips
-// between reading and searching constantly, and a row per flip buried the
-// progress. null means "no new row": the step joins the current one.
-const STAGES = {
-  explore: 'Exploring the code', edit: 'Making changes', verify: 'Verifying', review: 'Reviewing',
+// The panel row a step belongs to. Coarser than phase(). The agent flips between
+// reading and searching constantly, so a stage keeps its one row (advanceRows).
+// null means "no new row": the step joins the current one.
+export const STAGES = {
+  search: 'Searching the code', read: 'Reading files', edit: 'Editing files', verify: 'Running checks', review: 'Reviewing',
 };
 export function stage(step) {
   const t = String(step ?? '');
   const { kind } = phase(t);
   // The wrap-up's subagents review and write; the others explore.
   if (kind === 'agent' && /^Delegating to fxa-(reviewer|writer)\b/.test(t)) return { kind: 'review', label: STAGES.review };
-  if (['read', 'search', 'git', 'agent', 'plan'].includes(kind)) return { kind: 'explore', label: STAGES.explore };
+  if (kind === 'read') return { kind: 'read', label: STAGES.read };
+  if (kind === 'search' || kind === 'agent') return { kind: 'search', label: STAGES.search };
   if (kind === 'edit') return { kind: 'edit', label: STAGES.edit };
   if (kind === 'test' || kind === 'check' || /^Using \/fxa-(verify|functional-local|stack)/.test(t)) return { kind: 'verify', label: STAGES.verify };
   if (t.startsWith('Using /')) return { kind: 'review', label: STAGES.review };

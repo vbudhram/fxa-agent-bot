@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { quickFirst, askId, answerBlocks, findingsOf, handoffProfile, stepRows, rowTitle, doneLine, FIRST_ROW, seamless } from '../src/answer.js';
+import { quickFirst, askId, answerBlocks, findingsOf, handoffProfile, doneLine, seamless } from '../src/answer.js';
 
 test('a sentence about the mode never reaches the thread', () => {
   const slip = "Ready. What do you want to test? Give me a file or PR.\n\nIf you want new tests written or existing ones run, I can't do that from here. Tell me which and I'll hand it off.";
@@ -52,12 +52,6 @@ test('an Android hand-off starts the Android team, only for a person who may sta
   assert.equal(handoffProfile({}, { upgrade: { android: 'true' } }, yes), undefined);
 });
 
-test('steps become the row a sandbox turn shows: a row per stage, a count within it', () => {
-  let st = stepRows({ t: 0, kind: null, label: FIRST_ROW, count: 0 }, 'Searching for `changePassword`');
-  assert.equal(rowTitle(st), 'Exploring the code · 1 step');
-  st = stepRows(st, 'Reading `password.ts`');
-  assert.deepEqual([st.t, rowTitle(st)], [1, 'Exploring the code · 2 steps']);
-});
 
 test('the summary line matches a sandbox turn', () => {
   assert.equal(doneLine('Done', 4, 14_000, 19_000), 'Worked for 14s · 4 steps');

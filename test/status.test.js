@@ -1,39 +1,46 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { statusMessage, planTasks, PLAN_MAX } from '../src/status.js';
+import { statusMessage, doneBlock, foldRows, ROWS_MAX } from '../src/status.js';
 
-test('a live status is one plan block: a task per row, a done task marked ✓, no command', () => {
-  const m = statusMessage({ title: 'Working for Greg · 2m 14s', rows: ['✓ Got ready · 52s', '› Reading the code · 4 steps', '○ Post the reply'] });
+const text = (b) => b.child_blocks[0].elements[0].elements.map((e) => e.text).join('').split('\n');
+
+test('a live status is one open panel: the job, its facts, and a line per row with the running one bold', () => {
+  const m = statusMessage({ title: 'Making the change', sub: '2m · for Greg', rows: ['✓ Got ready · 52s', '› Editing files · a.ts', '○ Post the reply'] });
   assert.equal(m.blocks.length, 1);
   const [p] = m.blocks;
-  assert.equal(p.type, 'plan');
-  assert.equal(p.title, 'Working for Greg · 2m 14s');
-  assert.deepEqual(p.tasks.map((t) => [t.task_id, t.title, t.status]), [['t0', '✓ Got ready · 52s', 'complete'], ['t1', 'Reading the code · 4 steps', 'in_progress'], ['t2', 'Post the reply', 'pending']]);
-  assert.ok(p.tasks.every((t) => !t.details));
-  assert.match(m.text, /^Working for Greg · 2m 14s\n✓ Got ready · 52s/);
+  assert.deepEqual([p.type, p.title.text, p.subtitle.text, p.is_collapsible, p.default_collapsed], ['container', 'Making the change', '2m · for Greg', true, false]);
+  assert.deepEqual(text(p), ['✓ Got ready · 52s', '› Editing files · a.ts', '○ Post the reply']);
+  assert.deepEqual(p.child_blocks[0].elements[0].elements.filter((e) => e.style), [{ type: 'text', text: '› Editing files', style: { bold: true } }]);
+  assert.match(m.text, /^Making the change · 2m · for Greg\n✓ Got ready · 52s/);
 });
 
-test('a status keeps one block_id across its edits, so a plan someone opened stays open', () => {
+test('a status keeps one block_id across its edits, and the finished panel has its own, so it folds', () => {
   const a = statusMessage({ title: 'x', rows: ['› a'], id: 'k1' }), b = statusMessage({ title: 'y', rows: ['✓ a', '› b'], id: 'k1' });
-  assert.equal(a.blocks[0].block_id, 'plan-k1');
   assert.equal(b.blocks[0].block_id, a.blocks[0].block_id);
+  const d = doneBlock('Worked for 8s · 2 steps', ['✓ a'], 'k1');
+  assert.notEqual(d.block_id, a.blocks[0].block_id);
+  assert.deepEqual([d.title.text, d.is_collapsible, d.default_collapsed], ['Worked for 8s · 2 steps', true, true]);
 });
 
-test('past the plan limit the oldest rows fold into one Earlier task', () => {
-  const rows = [...Array.from({ length: PLAN_MAX + 2 }, (_, i) => `✓ Step ${i} · 2 steps`), '› Now · 1 step'];
-  const t = planTasks(rows);
-  assert.equal(t.length, PLAN_MAX);
-  assert.match(t[0].title, /^✓ Earlier · Step 0, Step 1, Step 2, Step 3 · 8 steps$/);
-  assert.equal(t.at(-1).status, 'in_progress');
+test('a finished turn with no steps is one small line, with no empty panel', () => {
+  assert.deepEqual(doneBlock('Worked for 8s', [], 'k'), { type: 'context', elements: [{ type: 'mrkdwn', text: 'Worked for 8s' }] });
 });
 
-test('a long title is cut to Slack\'s 150 characters, its ✓ included', () => {
-  const [t] = planTasks([`✓ ${'x'.repeat(300)}`]);
-  assert.equal(t.title.length, 150);
-  assert.ok(t.title.startsWith('✓ x'));
+test('a long list folds its oldest done rows only', () => {
+  const done = Array.from({ length: 20 }, (_, i) => `✓ Step ${i}`);
+  const r = foldRows([...done, '› Now', '○ Next']);
+  assert.equal(r.length, ROWS_MAX);
+  assert.equal(r[0], '✓ Earlier · 11 finished steps');
+  assert.deepEqual(r.slice(-2), ['› Now', '○ Next']);
+  const open = ['○ a', ...done];
+  assert.deepEqual(foldRows(open), open);
 });
 
-test('a status with no rows is the title alone, with no plan', () => {
+test('a long title is cut to Slack\'s 150 characters', () => {
+  assert.equal(statusMessage({ title: 'x'.repeat(300), rows: ['› a'] }).blocks[0].title.text.length, 150);
+});
+
+test('a status with no rows is the title alone, with no panel', () => {
   const m = statusMessage({ title: 'In line for Greg · 2nd in line', rows: [] });
   assert.deepEqual(m.blocks, [{ type: 'section', text: { type: 'mrkdwn', text: 'In line for Greg · 2nd in line' } }]);
   assert.equal(m.text, 'In line for Greg · 2nd in line');

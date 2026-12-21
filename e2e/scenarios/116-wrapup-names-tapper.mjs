@@ -6,7 +6,7 @@ export default {
   steps: [
     { A: '@bot fix the blur on the verify code input' },
     { advance: 'setup' }, { advance: 'turn', wait: { buttons: /Open PR/ } },
-    { B: { tap: 'Open PR' }, wait: { text: /^Wrapping up for B · / }, expect: { noText: /^Wrapping up for A/ } },
+    { B: { tap: 'Open PR' }, wait: { text: /^Opening the PR · .*for B/ }, expect: { noText: /^Opening the PR · .*for A/ } },
     { advance: 'finish', wait: { text: /pull\/999999/ }, expect: { ctl: { cmd: 'finish', n: 1 } } },
   ],
   judge: 'B started the wrap-up, so its status names B, not the owner A, and no "Wrapped up" line stays after the PR card.',

@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import { readFileSync, readdirSync, lstatSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as ctl from './ctl.js';
-import { quickFirst, askId, answerBlocks, findingsOf, handoffProfile, stepRows, doneLine, stepCount, rowTitle, ON_IT, FIRST_ROW, seamless } from './answer.js';
+import { quickFirst, askId, answerBlocks, findingsOf, handoffProfile, doneLine, stepCount, ON_IT, seamless } from './answer.js';
 import { installErrorLog, slackRetry } from './errors.js';
 import * as sessions from './sessions.js';
 import * as inflight from './inflight.js';
 import * as live from './live.js';
-import { statusMessage } from './status.js';
+import { statusMessage, doneBlock } from './status.js';
 import { pollEvery, reachable, missed, replayMark, replayable, mediaDue, mediaSettled } from './poll.js';
 import * as unfurl from './unfurl.js';
 import { resolveProfile, mayStart, isAdmin, mayOpenPr, askAdmins, defaultTeam, teamPeople } from './profile.js';
@@ -437,13 +437,14 @@ function quickStatus(p) {
   let ts = null, tick = null, closed = false, chain = Promise.resolve(), n = 0, lastStep = '', sent = '', sentAt = 0;
   liveQuicks++;
   const close = () => { if (!closed) liveQuicks--; closed = true; clearInterval(tick); };
-  let st = { t: 0, kind: null, label: FIRST_ROW, count: 0 };
+  let rows = {};
+  const finished = (summary) => doneBlock(summary, n ? live.lineRows(null, rows, Date.now(), true) : [], `quick-${t0}`);
   const at = () => ({ channel: p.channel, ts });
   const run = (fn) => (chain = chain.then(fn).catch((e) => console.error('quick_status', e.data?.error ?? e.message)));
   run(async () => {
-    // The same look as a sandbox turn's status: the asker in the title, the current step and its command in the box.
+    // The same look as a sandbox turn's status.
     const who = { asker_name: await askerName({ acks: p.acks, owner: p.owner }) };
-    const msg = () => statusMessage({ title: statusTitle(who, 'Working', Date.now() - t0, n ? st.label : null), rows: n ? [`› ${rowTitle(st)}`] : [],
+    const msg = () => statusMessage({ ...statusTitle(who, 'Working', Date.now() - t0, live.headline(null, rows), n ? stepCount(n) : null), rows: live.lineRows(null, rows),
       id: `quick-${t0}` });
     ({ ts } = await app.client.chat.postMessage({ channel: p.channel, thread_ts: p.thread_ts, ...msg() }));
     if (!closed) p.onStatus?.(ts);
@@ -460,14 +461,14 @@ function quickStatus(p) {
     close,
     count: () => n,
     step: (text) => {
-      st = stepRows(st, defuse(text)); n++; lastStep = text;
+      rows = live.advanceRows(rows, [text]); n++; lastStep = text;
     },
     // The answer takes the status's place, as a sandbox turn's reply does: the summary, then the answer.
     answer: (msg) => {
       close();
       return run(async () => {
         const summary = doneLine('Done', n, Date.now() - t0, asked ? Date.now() - asked : 0);
-        const blocks = [{ type: 'context', elements: [{ type: 'mrkdwn', text: summary }] }, ...(msg.blocks ?? [md(msg.text)])];
+        const blocks = [finished(summary), ...(msg.blocks ?? [md(msg.text)])];
         try { if (!ts) throw new Error('no status'); await app.client.chat.update({ ...at(), text: msg.text, blocks }); }
         catch { await app.client.chat.postMessage({ channel: p.channel, thread_ts: p.thread_ts, text: msg.text, blocks }); }
       });
@@ -481,7 +482,7 @@ function quickStatus(p) {
         // its place, one status per turn, and its findings go to the session.
         if (word === HANDOFF || (!n && word !== 'Done')) { await app.client.chat.delete(at()).catch(() => {}); return; }
         const summary = doneLine(word, n, Date.now() - t0, word === 'Done' && asked ? Date.now() - asked : 0);
-        await app.client.chat.update({ ...at(), text: summary, blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text: summary }] }] });
+        await app.client.chat.update({ ...at(), text: summary, blocks: [finished(summary)] });
       });
     },
   };
@@ -1590,7 +1591,7 @@ async function startStatusNow(s, verb) {
   steps.delete(s.key); unsent.delete(s.key); stepAt.delete(s.key); said.delete(s.key); saidAt.delete(s.key); thinkAt.delete(s.key);
   liveTurn.set(s.key, newLive());
   const asker_name = await askerName(cur);
-  const msg = statusMessage({ title: statusTitle({ ...cur, asker_name }, verb, 0) });
+  const msg = statusMessage(statusTitle({ ...cur, asker_name }, verb, 0, cur.state === 'wrapping' ? shipTitle(cur.wrap_what) : null));
   // A request that waited in line, or a review round's note, already has its message: it changes in place.
   const reuse = cur.queue_ts ?? cur.round_note_ts;
   const ts = reuse ? await app.client.chat.update({ channel: s.channel, ts: reuse, ...msg }).then(() => reuse, () => null) : null;
@@ -1610,14 +1611,14 @@ async function askerName(s) {
   return /^[UW][A-Z0-9]+$/.test(asker ?? '') ? (await whoIs(app.client, asker))?.name ?? null : null;
 }
 // The name is plain text, not a mention: a mention would notify the asker each time a turn starts.
-// now: what the agent does, so the collapsed plan says it in words, with the asker last; tail: the setup step or todo position.
+// now: the job, so a folded panel says it in words, with the asker last; tail: the todo position or step count.
 function statusTitle(s, verb, ms, now, tail) {
   const who = s.asker_name ? `for ${defuse(s.asker_name)}` : '';
-  if (now) return [now, live.clock(ms), tail, who].filter(Boolean).join(' · ');
-  return `${verb === 'Setting up' ? readyWord(s) : verb}${who ? ` ${who}` : ''} · ${live.clock(ms)}${tail ? ` · ${tail}` : ''}`;
+  if (now) return { title: now, sub: [live.clock(ms), tail, who].filter(Boolean).join(' · ') };
+  return { title: `${verb === 'Setting up' ? readyWord(s) : verb}${who ? ` ${who}` : ''}`, sub: [live.clock(ms), tail].filter(Boolean).join(' · ') };
 }
-// The running row's label, without its step count: "› Exploring the code · 4 steps" is "Exploring the code".
-const nowOf = (rows) => rows.find((r) => r.startsWith('›'))?.slice(2).replace(/ · \d+ steps?$/, '');
+// A ship's title names the job: the agent's note there ("No blockers") reads as the answer.
+const shipTitle = (what) => (!what ? null : what.startsWith('Push') ? 'Pushing the branch' : what.replace(/^Open /, 'Opening ').replace(/^Update /, 'Updating ').replace(/ PR$/, ' the PR'));
 // Slack allows an app about 50 chat.update calls a minute in a workspace: one live turn edits every
 // 1.2 s, and turns at once share that budget. The clock alone moves every 15 s.
 const CLOCK_MS = 15_000;
@@ -1628,8 +1629,11 @@ const MOVE_MS = Number(process.env.STATUS_MOVE_MS) || 60_000; // a status moves 
 const unsent = new Map(); // key → steps not yet shown in the status
 // status_kind: a field old records may hold ('stream' or 'line'); nothing reads it, and a clear drops it.
 const STATUS_CLEAR = { status_ts: null, status_kind: null, busy_since: null, last_act: null, last_detail: null, last_step: null, step_n: null, task_n: null, cur_kind: null, cur_count: null, cur_label: null, cur_since: null, cur_lines: null, title_at: null, rows_done: null, interrupted: null, wrap_done: null, wrap_by: null, boot_row: null, status_below: null, moved_at: null };
-// The finished turn's checklist, compact: every work row, ticked.
-
+// The finished turn's panel, folded: every work row, ticked. A step that came after the last edit counts too.
+const donePanel = (s, summary) => {
+  const r = live.advanceRows(s, unsent.get(s.key) ?? []), rows = [...(s.boot_row ? [s.boot_row] : []), ...live.lineRows(liveTurn.get(s.key)?.st, r, Date.now(), true)];
+  return doneBlock(summary, rows, `${s.key}-${s.status_opened_at ?? s.busy_since}`);
+};
 const turnSummary = (s, word) => {
   const n = s.step_n ?? 0, took = secs(Date.now() - (s.busy_since ?? Date.now()));
   // The Slack time of the first message this turn answers.
@@ -1660,13 +1664,8 @@ const finishTurn = (key, msg, ev) => serial(key, async function finishTurn() {
     if (!body.length) body.push(md(ev.text || EMPTY_FALLBACK));
     try {
       // Rewrite the finished status: summary, answer, and this turn's buttons.
-      const lt = liveTurn.get(key);
+      const kept = [donePanel(s, summary), ...body];
       liveTurn.delete(key);
-      // One element, the checklist on its own line: two elements sit side by side, and Slack's
-      // plain text (notifications, copy) ran them together ("…your message✓ Exploring the code").
-      // One line, plus the open todos when the turn ended with work left on its list.
-      const left = lt?.st ? live.openTodoLine(lt.st) : null;
-      const kept = [{ type: 'context', elements: [{ type: 'mrkdwn', text: left ? `${summary}\n${left.slice(0, 2900)}` : summary }] }, ...body];
       // The answer's own order: with several questions, each row of buttons sits
       // under its question, not all together at the end.
       const ordered = (msg.blocks ?? []).length ? [kept[0], ...msg.blocks] : [...kept, ...actions];
@@ -1814,8 +1813,9 @@ async function updateStatusNow(s, state, activity) {
     const body = rows ? [...(bootRow ? [bootRow] : []), ...live.lineRows(liveTurn.get(s.key)?.st, rows)]
       : bootRows ?? log.map((t, i) => `${i === log.length - 1 ? '›' : '✓'} ${defuse(t)}`);
     const lt = liveTurn.get(s.key)?.st, now = Date.now();
-    const head = rows ? live.headline(lt, rows, { said: said.get(s.key), saidAgoMs: now - (saidAt.get(s.key) ?? now), thinkMs: thinkAt.has(s.key) ? now - thinkAt.get(s.key) : 0 }) : null;
-    const msg = statusMessage({ title: statusTitle(s, VERB[state] ?? 'Working', now - since, head, rows ? live.progress(lt) : nowOf(body)), rows: body,
+    const ship = state === 'wrapping' ? shipTitle(s.wrap_what) : null, noted = ship ? live.note(said.get(s.key)) : '';
+    const head = ship ?? (rows ? live.headline(lt, rows, { said: said.get(s.key), saidAgoMs: now - (saidAt.get(s.key) ?? now), thinkMs: thinkAt.has(s.key) ? now - thinkAt.get(s.key) : 0 }) : null);
+    const msg = statusMessage({ ...statusTitle(s, VERB[state] ?? 'Working', now - since, head, rows ? live.progress(lt) ?? (rows.step_n ? stepCount(rows.step_n) : null) : null), rows: noted ? body.map((r) => (r.startsWith('›') ? `${r} · ${noted}` : r)) : body,
       id: `${s.key}-${s.status_opened_at ?? since}` });
     // The headline, the rows and the state word: a change of any is news; the clock alone is not.
     const nl = msg.text.indexOf('\n'), box = `${state}\n${head ?? ''}\n${nl < 0 ? '' : msg.text.slice(nl + 1)}`, age = now - (s.edit_at ?? 0);
@@ -1841,7 +1841,7 @@ async function updateStatusNow(s, state, activity) {
   steps.delete(s.key);
   if (s.status_ts) {
     const word = endWord(s, state), text = turnSummary(s, word ?? 'Done');
-    const close = () => edit({ text, blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text }] }] });
+    const close = () => edit({ text, blocks: [donePanel(s, text)] });
     // A bare "Worked for 10s" tells nobody anything: the line goes. A failed delete still closes the live line.
     await (word ? close() : app.client.chat.delete({ channel: s.channel, ts: s.status_ts }).catch(close));
   }
@@ -1999,7 +1999,7 @@ async function startWrap(s, client, what, user, msg, repo) {
   wrapping.add(s.key); setTimeout(() => wrapping.delete(s.key), 30_000);
   // A push opens no PR, so a reply during it gets its own note (onMessage).
   // wrap_by: the wrap-up's status names who tapped, not the owner.
-  sessions.patch(s.key, { wrap_push: what.startsWith('Push'), wrap_by: user });
+  sessions.patch(s.key, { wrap_push: what.startsWith('Push'), wrap_what: what, wrap_by: user });
   unwrap.delete(s.key); // An earlier wrap's row must not come back on this wrap's refusal.
   const bm = fresh(s.key)?.buttons_msg, target = msg ?? (bm && { ...bm, blocks: bm.full ?? bm.blocks });
   if (target?.ts) {

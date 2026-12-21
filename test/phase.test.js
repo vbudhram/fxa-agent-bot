@@ -23,11 +23,11 @@ test('each skill is its own phase', () => {
   assert.notEqual(phase('Using /fxa-review-quick').kind, phase('Using /humanizer').kind);
 });
 
-test('stages group reading and searching, and leave misc steps in place', () => {
+test('stages tell reading from searching, and leave misc steps in place', () => {
   const k = (x) => stage(x)?.kind ?? null;
-  assert.equal(k('Reading index.tsx'), 'explore');
-  assert.equal(k('Searching for "signin"'), 'explore');
-  assert.equal(k('Running git log -5'), 'explore');
+  assert.equal(k('Reading index.tsx'), 'read');
+  assert.equal(k('Searching for "signin"'), 'search');
+  assert.equal(k('Running git log -5'), null);
   assert.equal(k('Editing index.tsx'), 'edit');
   assert.equal(k('Running npx jest Signin'), 'verify');
   assert.equal(k('Using /fxa-verify'), 'verify');
@@ -39,10 +39,10 @@ test("a subagent's own steps stay in its row, and the wrap-up's subagents review
   const k = (x) => stage(x)?.kind ?? null;
   assert.equal(k('↳ Running git diff'), null);
   assert.equal(k('↳ Editing index.tsx'), null);
-  assert.equal(k('Delegating to fxa-explore: find X'), 'explore');
+  assert.equal(k('Delegating to fxa-explore: find X'), 'search');
   assert.equal(k('Delegating to fxa-reviewer: review'), 'review');
   assert.equal(k('Delegating to fxa-writer: PR body'), 'review');
-  assert.equal(k('Delegating: find X'), 'explore');
+  assert.equal(k('Delegating: find X'), 'search');
   assert.equal(phase('Delegating to fxa-explore: find X').detail, 'fxa-explore: find X');
   assert.equal(phase('Delegating: find X').detail, 'find X');
 });

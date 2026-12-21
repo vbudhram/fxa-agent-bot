@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { start, reduce, todoRows, currentRow, facts, summary, todoLine, openTodoLine, advanceRows, lineRows, progress, note, headline, clock, NOTE_MS, THINK_MS, lostContact, LOST_MS, GIVE_UP_MS, MAX_ROWS, lastNote } from '../src/live.js';
+import { start, reduce, todoRows, currentRow, facts, summary, advanceRows, lineRows, progress, note, headline, clock, NOTE_MS, THINK_MS, lostContact, LOST_MS, GIVE_UP_MS, MAX_ROWS, lastNote } from '../src/live.js';
 
 const feed = (evs) => evs.reduce(reduce, start());
 const todos = (...s) => ({ type: 'todos', items: s.map(([content, status, active]) => ({ content, status, active })) });
@@ -53,13 +53,11 @@ test('the summary counts todos and leaves subagents out', () => {
   const st = feed([todos(['a', 'completed'], ['b', 'completed'], ['c', 'pending']), { type: 'tests', passed: 12, failed: 0 },
     { type: 'subagent_start', id: 's1', description: 'x' }]);
   assert.equal(summary(st), '2/3 todos · tests 12 passed');
-  assert.equal(todoLine(st), '✓ a  ·  ✓ b  ·  ○ c');
 });
 
-test('a turn with no todos has no rows and no todo line', () => {
+test('a turn with no todos has no rows', () => {
   const st = feed([{ type: 'edit', file: 'a.ts', added: 1, removed: 1 }]);
   assert.deepEqual(todoRows(st), []);
-  assert.equal(todoLine(st), null);
   assert.equal(summary(st), '1 file (+1 −1)');
 });
 
@@ -86,42 +84,43 @@ test('a status reply names the time, the todo in progress, the last step and the
   assert.equal(statusReply(start(), { elapsedMs: 30_000 }), '⏳ Still working · 1m');
 });
 
-test('a turn that ends with work left lists its todos, ticked and open', () => {
-  const todos = (...ss) => reduce(start(), { type: 'todos', items: ss.map((x, i) => ({ content: `t${i}`, status: x })) });
-  assert.equal(openTodoLine(todos('completed', 'pending')), '✓ t0  ·  ○ t1');
-  assert.equal(openTodoLine(todos('completed', 'completed')), null);
-  assert.equal(openTodoLine(start()), null);
-});
 
-test('the status line shows one row per stage with its time, the running one last', () => {
+test('the panel shows one row per stage with its time and files, in the order they started', () => {
   const t = 1_000_000;
   let r = advanceRows({}, ['Reading a.ts', 'Searching for x'], t);
   r = advanceRows(r, ['Editing a.ts'], t + 70_000);
   r = advanceRows(r, ['Running npx jest a'], t + 95_000);
   r = advanceRows(r, ['Reading b.ts'], t + 125_000);
-  assert.deepEqual(lineRows(start(), r, t + 130_000), ['✓ Made the change · 25s', '✓ Verified · 30s', '› Exploring the code · 1m']);
+  assert.deepEqual(lineRows(start(), r, t + 130_000), ['› Reading files · a.ts, b.ts', '✓ Searched the code · 1m', '✓ Edited files · 25s · a.ts', '✓ Ran checks · 30s']);
+  // once the turn is over no row runs
+  assert.deepEqual(lineRows(start(), r, t + 130_000, true)[0], '✓ Read files · 5s · a.ts, b.ts');
+  // a file counts once; past two, the rest is a number; a command never shows
+  const many = advanceRows({}, ['Reading `a.ts`', 'Reading b.ts', 'Reading a.ts', 'Reading c.ts', 'Reading d.ts', 'Running cat secret.txt'], t);
+  assert.deepEqual(lineRows(start(), many, t), ['› Reading files · a.ts, b.ts and 2 more']);
   // under a minute the running row has no time, so the clock alone never changes the rows
-  assert.deepEqual(lineRows(start(), advanceRows({}, ['Running node x.js'], t), t + 59_000), ['› Exploring the code']);
-  // a record from before this layout still renders
-  assert.deepEqual(lineRows(start(), { rows_done: ['Exploring the code · 5 steps'], cur_kind: 'verify', cur_label: 'Verifying', cur_count: 1 }, t), ['› Verifying']);
+  assert.deepEqual(lineRows(start(), advanceRows({}, ['Running node x.js'], t), t + 59_000), ['› Searching the code']);
+  // records from before this layout still render
+  assert.deepEqual(lineRows(start(), { rows_done: ['Exploring the code · 5 steps'], cur_kind: 'verify', cur_label: 'Verifying', cur_count: 1, cur_since: t }, t), ['› Verifying']);
+  assert.deepEqual(lineRows(start(), { rows_done: [{ kind: 'explore', ms: 5000 }] }, t), ['✓ Explored the code · 5s']);
   const todos = reduce(start(), { type: 'todos', items: [{ content: 'a', status: 'completed' }, { content: 'b', status: 'in_progress' }, { content: 'c', status: 'pending' }] });
   assert.deepEqual(lineRows(todos, r), ['✓ a', '› b', '○ c']);
+  assert.deepEqual(lineRows(todos, r, t, true), ['✓ a', '○ b', '○ c']);
   assert.equal(progress(todos), 'step 2 of 3');
   assert.equal(progress(start()), null);
 });
 
-test('the title says what the agent does: thinking, its recent note, else the todo or stage', () => {
+test('the title says what the agent does: thinking, its recent note, else the job, never the running row again', () => {
   const rows = advanceRows({}, ['Running npx jest a'], 0);
   assert.equal(note('Found it: the title is **left** aligned. Now I center it.'), 'Found it: the title is left aligned');
   assert.equal(note('Still writing this sent'), '');
   assert.equal(note('Each <li> has py-2 & no test.'), 'Each li has py-2 no test');
   assert.ok(note(`${'word '.repeat(40)}end.`).length <= 71);
   assert.equal(headline(start(), rows, { said: 'Running the unit tests.', saidAgoMs: 1000 }), 'Running the unit tests');
-  assert.equal(headline(start(), rows, { said: 'Running the unit tests.', saidAgoMs: NOTE_MS }), 'Verifying');
+  assert.equal(headline(start(), rows, { said: 'Running the unit tests.', saidAgoMs: NOTE_MS }), 'Checking the change');
   assert.equal(headline(start(), rows, { said: 'Running the unit tests.', saidAgoMs: 1000, thinkMs: THINK_MS }), 'Thinking');
-  assert.equal(headline(start(), rows, { thinkMs: THINK_MS - 1 }), 'Verifying');
+  assert.equal(headline(start(), rows, { thinkMs: THINK_MS - 1 }), 'Checking the change');
   const todos = reduce(start(), { type: 'todos', items: [{ content: 'a', status: 'completed' }, { content: 'b', status: 'in_progress', active: 'Doing b' }] });
-  assert.equal(headline(todos, rows), 'Doing b');
+  assert.equal(headline(todos, rows), 'Checking the change');
   assert.equal(headline(reduce(start(), { type: 'todos', items: [{ content: 'a', status: 'completed' }] }), rows), 'Finishing up');
   assert.equal(headline(start(), {}), null);
   assert.equal(clock(59_400), '59s'); assert.equal(clock(195_000), '3m');

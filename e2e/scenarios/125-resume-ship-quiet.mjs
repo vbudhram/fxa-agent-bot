@@ -8,7 +8,7 @@ export default {
     { advance: 'setup' }, { advance: 'turn', wait: { buttons: /Open PR/ } },
     { A: '!pause' },
     { A: { tap: 'Open PR' } },
-    { advance: 'setup' }, { advance: 'turn', wait: { text: /Wrapping up/ } },
+    { advance: 'setup' }, { advance: 'turn', wait: { text: /Opening the PR · / } },
     { advance: 'finish', wait: { text: /pull\/999999/ }, expect: { postCount: { match: /Fake turn/, n: 1 } } },
   ],
   judge: 'The resume that ships posts only the PR.',

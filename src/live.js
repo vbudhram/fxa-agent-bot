@@ -1,7 +1,7 @@
 // The live status of one turn, built from the watch's events: the agent's todo
 // list, the files it edited, its subagents, and test, lint and type-check
 // counts. Pure functions; app.js sends what they return. Nothing here is saved.
-import { defuse, stage } from './render.js';
+import { defuse, stage, STAGES } from './render.js';
 
 export const MAX_ROWS = 40; // Slack keeps 50 rows per message and drops the rest silently
 
@@ -71,37 +71,40 @@ export function summary(st) {
   return bits.join(' · ');
 }
 
-// The finished turn's checklist, compact: every todo with its mark.
-export const todoLine = (st) => (st.todos ?? []).length
-  ? todoRows(st).map((r) => `${r.status === 'complete' ? '✓' : '○'} ${r.title}`).join('  ·  ') : null;
-// The same line only when a todo is still open: a turn that finished its list says nothing more.
-export const openTodoLine = (st) => (st?.todos ?? []).some((t) => t.status !== 'completed') ? todoLine(st) : null;
-
-// The status's stage rows, not raw commands: one row per stage, with its time. rows: {rows_done:
-// [{kind, ms}], cur_kind, cur_label, cur_count, cur_since} as the last update left them.
+// The status's stage rows, not raw commands: one row per stage, in first-seen order, with its time
+// and files. rows: {rows_done: [{kind, ms, files}], cur_kind, cur_label, cur_count, cur_since} as the last update left them.
 export const clock = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return t < 60 ? `${t}s` : `${Math.floor(t / 60)}m`; };
-const PAST = { explore: 'Explored the code', edit: 'Made the change', verify: 'Verified', review: 'Reviewed' };
+const PAST = { search: 'Searched the code', read: 'Read files', edit: 'Edited files', verify: 'Ran checks', review: 'Reviewed' };
+const FILES_KEPT = 50;
+const fileOf = (step) => String(step).match(/^(?:Reading|Editing) `?([^\s`:]+)`?$/)?.[1].split('/').pop();
+const filesText = (files = []) => (files.length ? ` · ${files.slice(0, 2).join(', ')}${files.length > 2 ? ` and ${files.length - 2} more` : ''}` : '');
 export function advanceRows(rows, news, now = Date.now()) {
   let { rows_done: done = [], cur_kind: kind = null, cur_label: label = null, cur_count: count = 0, cur_since: since = now } = rows ?? {};
   done = (done ?? []).filter((r) => r?.kind); // a record from before this layout held strings
+  const change = (k, fn) => { done = done.some((r) => r.kind === k) ? done.map((r) => (r.kind === k ? fn(r) : r)) : [...done, fn({ kind: k, ms: 0, files: [] })]; };
   for (const step of news) {
-    const st = stage(step) ?? (kind ? { kind, label } : { kind: 'explore', label: 'Exploring the code' });
+    const st = stage(step) ?? (kind ? { kind, label } : { kind: 'search', label: STAGES.search });
     if (st.kind !== kind) {
-      if (count) done = done.some((r) => r.kind === kind) ? done.map((r) => (r.kind === kind ? { ...r, ms: r.ms + now - since } : r)) : [...done, { kind, ms: now - since }];
+      if (count) change(kind, (r) => ({ ...r, ms: r.ms + now - since }));
       kind = st.kind; label = st.label; count = 1; since = now;
     } else count += 1;
+    const file = fileOf(step);
+    change(kind, (r) => { const files = r.files ?? []; return !file || files.includes(file) || files.length >= FILES_KEPT ? r : { ...r, files: [...files, file] }; });
   }
   return { rows_done: done, cur_kind: kind, cur_label: label, cur_count: count, cur_since: since };
 }
-// The line's body: the todos when there are any, else the stage rows, the running one last and marked ›.
+// The panel's body: the todos when there are any, else the stage rows, the running one marked ›.
 // The running row shows whole minutes only, so the clock alone never changes the rows.
-export function lineRows(st, rows, now = Date.now()) {
+// over: the turn ended, so no row runs.
+export function lineRows(st, rows, now = Date.now(), over = false) {
   const todos = todoRows(st ?? start());
-  if (todos.length) { const cur = currentRow(todos); return todos.map((r) => `${r.status === 'complete' ? '✓' : r.id === cur ? '›' : '○'} ${r.title}`); }
-  const done = (rows?.rows_done ?? []).filter((r) => r?.kind);
-  const cur = rows?.cur_count ? (done.find((r) => r.kind === rows.cur_kind)?.ms ?? 0) + now - (rows.cur_since ?? now) : 0;
-  return [...done.filter((r) => !rows?.cur_count || r.kind !== rows.cur_kind).map((r) => `✓ ${PAST[r.kind] ?? r.kind} · ${clock(r.ms)}`),
-    ...(rows?.cur_count ? [`› ${defuse(rows.cur_label)}${cur >= 60_000 ? ` · ${clock(cur)}` : ''}`] : [])];
+  if (todos.length) { const cur = over ? null : currentRow(todos); return todos.map((r) => `${r.status === 'complete' ? '✓' : r.id === cur ? '›' : '○'} ${r.title}`); }
+  const all = (rows?.rows_done ?? []).filter((r) => r?.kind), running = rows?.cur_count ? rows.cur_kind : null;
+  if (running && !all.some((r) => r.kind === running)) all.push({ kind: running, ms: 0 });
+  return all.map((r) => {
+    const live = r.kind === running, ms = r.ms + (live ? now - (rows.cur_since ?? now) : 0), run = live && !over;
+    return `${run ? `› ${defuse(rows.cur_label)}` : `✓ ${PAST[r.kind] ?? 'Explored the code'}`}${ms >= (run ? 60_000 : 1000) ? ` · ${clock(ms)}` : ''}${filesText(r.files?.map(defuse))}`;
+  });
 }
 // The agent's latest note for the status title: the first whole sentence of its newest text block.
 export function note(said) {
@@ -112,15 +115,17 @@ export function note(said) {
   const s = defuse(m[1]).replace(/\.$/, '');
   return s.length > 70 ? `${s.slice(0, 70).replace(/\s+\S*$/, '')}…` : s;
 }
-// What the collapsed status says the agent does now: thinking for a while, its recent note, else the running todo or stage.
+// The panel's title: thinking for a while, the agent's recent note, else the job. Never the running
+// row's own words, which the panel shows right below.
+const JOB = { search: 'Looking into it', read: 'Looking into it', edit: 'Making the change', verify: 'Checking the change', review: 'Reviewing the change' };
 export const NOTE_MS = 180_000, THINK_MS = 20_000;
 export function headline(st, rows, { said = '', saidAgoMs = Infinity, thinkMs = 0 } = {}) {
   if (thinkMs >= THINK_MS) return 'Thinking';
   const n = saidAgoMs < NOTE_MS ? note(said) : '';
   if (n) return n;
-  const todos = todoRows(st ?? start()), cur = todos.find((r) => r.id === currentRow(todos));
-  if (cur) return cur.status === 'complete' ? 'Finishing up' : cur.title;
-  return rows?.cur_count ? defuse(rows.cur_label) : null;
+  const todos = st?.todos ?? [];
+  if (todos.length && todos.every((t) => t.status === 'completed')) return 'Finishing up';
+  return rows?.cur_count ? JOB[rows.cur_kind] ?? 'Working' : null;
 }
 // "step 5 of 6" while the agent has a todo list, for the status title; else nothing.
 export function progress(st) {
