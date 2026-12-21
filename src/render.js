@@ -47,7 +47,7 @@ const plain = (text) => defuse(maskSecrets(text.split('\n')[0], '[masked]').repl
 
 // ponytail: the model defaults repeat ctl's runtime-*.sh; set the env on both if one changes.
 export const RUNTIMES = {
-  claude: { name: 'Claude', provider: 'Anthropic', model: process.env.FXA_AGENT_MODEL || 'claude-opus-5-5' },
+  claude: { name: 'Claude', provider: 'Anthropic', model: process.env.FXA_AGENT_MODEL || 'claude-opus-5-6' },
   codex: { name: 'Codex', provider: 'OpenAI', model: process.env.FXA_CODEX_MODEL || 'gpt-6-astra' },
 };
 
