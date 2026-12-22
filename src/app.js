@@ -19,7 +19,7 @@ import { JIRA_URL, SENTRY_URL, DEFAULT_REPO } from './operator.js';
 import { ROUTINES_ENV, TICK_MS, NO_CHANNEL, inFlightGuard, muted, mutedReply, pollChannels, pollUsers } from './routines.js';
 import { ingest } from './db.js';
 import { parseStack, linkedWork, teamAlias, stackHelp, teamsFor, pickerRefusal, stackTeamCard, stackRepoCard, stackRepos, valueRepo, prView, prPatch, followTargets, carryPrs,
-  shipRepos, afterShip, shipAsk, asksForPr, treeFor, namedRepos, PR_FIELDS, prCardFor, targetSwitch, otherOpen, targetsText } from './stack.js';
+  shipRepos, afterShip, shipAsk, asksForPr, noShip, treeFor, namedRepos, PR_FIELDS, prCardFor, targetSwitch, otherOpen, targetsText } from './stack.js';
 import { asksForJira, JIRA_YES, draftCard, filedCard, changedCard, editModal, readEdit, filedSteer, hostWriteOf, hostCard, hostDone, hostFail } from './jira-draft.js';
 import { sessionTeam, parseGates, gateAllows, loadMembers, mayAct, maySteer, mayTap, mayConfirm, SHIP_ACTIONS, PR_ACTIONS, askedShip, askerPatch, shipHeld } from './access.js';
 import { defuse, watchUrl, threadLine, threadStarter, endWord, appText, appLabel, lostChannel, teamCard, trimContext, fromOther, fromAdmin, ADMIN, LINE_BREAK, laterMessage, inRequest, slackLinks, threadFile,
@@ -822,6 +822,16 @@ async function onMessage({ message, client, replay = false }) {
   // A message to someone else (it tags a person, not the bot) gets no reply; the
   // agent sees it with the next message it does get.
   if (toSomeoneElse(message.text, botUserId)) { CROWDED.add(`${s.channel}:${s.thread_ts}`); keepAside(s, message); return; }
+  // A wrap-up starts at the Open PR tap (the wrapping set), before the next poll reads the state from the controller.
+  let wrapUp = s.state === 'wrapping' || (s.state === 'active' && wrapping.has(s.key));
+  // "Don't open PR" (or "stop") stops the wrap-up, from anyone allowed here, as !interrupt does. Any more words go on as a steer.
+  const no = wrapUp && allowed(message.channel, message.user) && (PAUSE_ASK.test(text) ? { only: true } : noShip(text));
+  if (no) {
+    const end = await stopWrap(s);
+    if (end === 'pushing' && !no.only) keepAside(s, message);
+    if (end === 'pushing' || end === 'failed' || (end && no.only)) return;
+    wrapUp = false;
+  }
   // Someone talking without tagging the bot, when it may be to a person: context for its next turn, not a turn.
   const crowd = untaggedOwner(message, s) && await crowded(client, s);
   if (STEER_ANYONE && !forBotFromOthers(message, s, botUserId, STEER_MODE, crowd)) {
@@ -878,9 +888,7 @@ async function onMessage({ message, client, replay = false }) {
   // After the PR merged or closed, a reply is not a new task (a tag is).
   const resumable = (['paused', 'stopped', 'failed'].includes(s.state) && !prDone) || prOpen;
   // A moved session takes nothing here (resumePaused says where it went), so no 👀 that never settles.
-  // A wrap-up only keeps a message as context and never settles it, so it gets no 👀. It starts at the
-  // Open PR tap (the wrapping set), before the next poll reads the state from the controller.
-  const wrapUp = s.state === 'wrapping' || (s.state === 'active' && wrapping.has(s.key));
+  // A wrap-up only keeps a message as context and never settles it, so it gets no 👀.
   if (steers && ((LIVE.includes(s.state) && !wrapUp) || resumable) && !s.moved_to) seen(message.channel, message.ts);
   if (resumable && steers && !s.stop_failed) {
     addAck(s.key, message.ts);
@@ -1325,6 +1333,7 @@ async function bang(s, text, m, client) {
       await say(s, 'I will stop as soon as the sandbox is ready, before the agent does any work. Tell me what to do instead.');
       return;
     }
+    if (isWrapping(s.key) && await stopWrap(s)) return;
     const out = await ctl.interrupt(s.key).catch(() => '');
     if (!out.includes('interrupted')) { await note('Nothing is running right now.'); return; }
     sessions.patch(s.key, { interrupted: true, then_wrap: null });
@@ -1962,6 +1971,7 @@ app.action('interrupt', async ({ ack, body, action, client }) => {
 });
 async function interrupt(s, client, body) {
   working(s, body, 'Interrupting…');
+  if (isWrapping(s.key) && await stopWrap(s)) return;
   const out = await ctl.interrupt(s.key);
   if (!out.includes('interrupted')) {
     await client.chat.postEphemeral({ channel: s.channel, thread_ts: s.thread_ts, user: body.user.id, text: 'Nothing is running right now.' }).catch(() => {});
@@ -2006,6 +2016,43 @@ const CONFIRMING = new Set(); // card nonces tapped since the start
 const wrapping = new Set();
 // The row each wrap took buttons from, so a refused ship can put them back.
 const unwrap = new Map();
+const isWrapping = (key) => wrapping.has(key) || fresh(key)?.state === 'wrapping';
+// Stop an Open PR or Push that has not pushed yet, and say what happened. Returns 'stopped', 'pushing' (too late),
+// 'failed', or null when nothing was being shipped.
+async function stopWrap(s) {
+  const doing = shipTitle(fresh(s.key)?.wrap_what ?? 'Open PR').replace(/^./, (c) => c.toLowerCase());
+  let out = '', err = null;
+  // The tap shows here before the controller has the job (idle), and its start holds the lock (an error): ask again.
+  for (let i = 0; i < 20; i++) {
+    err = null;
+    out = await ctl.interrupt(s.key).catch((e) => { err = e; return ''; });
+    if (/interrupted|pushing/.test(out) || !isWrapping(s.key)) break;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  const tell = (text) => app.client.chat.postMessage({ channel: s.channel, thread_ts: s.thread_ts, text }).catch((e) => console.error('stop wrap', s.key, e.data?.error ?? e.message));
+  if (out.includes('pushing')) {
+    await tell(`It is too late to stop: I am already pushing. ${doing.startsWith('opening') ? 'The PR opens as a draft, so you can close it on GitHub.' : doing.startsWith('updating') ? 'The PR gets this change.' : 'It opens no PR.'}`);
+    return 'pushing';
+  }
+  if (!out.includes('interrupted')) {
+    if (!err) return null;
+    console.error('stop wrap', s.key, err.stderr || err.message);
+    await tell(`I could not stop ${doing}. Send \`!interrupt\` to try again.`);
+    return 'failed';
+  }
+  wrapping.delete(s.key);
+  sessions.patch(s.key, { state: 'active', interrupted: true, then_wrap: null, wrap_by: null });
+  await restoreRow(s);
+  await tell(`Stopped, so I am not ${doing}. The work is kept. ${doing.startsWith('pushing') ? 'Send `!push`' : `Say "${doing.startsWith('updating') ? 'update' : 'open'} the PR"`} when you want it.`);
+  return 'stopped';
+}
+// The buttons that a wrap took come back.
+async function restoreRow(s) {
+  const u = unwrap.get(s.key); unwrap.delete(s.key);
+  if (!u) return;
+  await app.client.chat.update({ channel: s.channel, ts: u.ts, text: u.text, blocks: u.blocks }).catch(() => {});
+  if (u.bm?.ts === u.ts) sessions.patch(s.key, { buttons_msg: u.bm });
+}
 // A tap must show at once: swap the clicked buttons for a line that says what started.
 async function wrapTap(s, client, body, what, repo) {
   const busy = await startWrap(s, client, what, body.user.id, body.message, repo);
@@ -2041,11 +2088,7 @@ async function startWrap(s, client, what, user, msg, repo) {
 async function shipFailed(client, s, e, what) {
   wrapping.delete(s.key);
   sessions.patch(s.key, { wrap_by: null }); // the next turn's status names its own asker
-  const u = unwrap.get(s.key); unwrap.delete(s.key);
-  if (u) {
-    await client.chat.update({ channel: s.channel, ts: u.ts, text: u.text, blocks: u.blocks }).catch(() => {});
-    if (u.bm?.ts === u.ts) sessions.patch(s.key, { buttons_msg: u.bm });
-  }
+  await restoreRow(s);
   return fail(client, s, Object.assign(e, { wrap: what }));
 }
 // repo: the one repo of a team stack to ship; the controller refuses a stack's ship without it.
@@ -2142,9 +2185,11 @@ async function shipAfterResume(key, what, ev) {
     .catch((e) => shipFailed(app.client, s, e, label));
 }
 // The person asked for the PR in words and the agent wrote 'ship: pr' (askedShip): the same path as !pr.
-async function shipOnAsk(key, a) {
+async function shipOnAsk(key, a, at) {
   const s = fresh(key);
   if (!s) return;
+  // A message that came after the turn ended, before this ship: it may say not to.
+  if (!a.refuse && shipHeld({ ...s, then_wrap_at: at })) a = { refuse: 'held' };
   if (a.refuse) {
     await postMsg(key, { text: a.refuse === 'access' ? PR_REFUSAL : a.refuse === 'held' ? 'I did not open the PR: you sent more. Ask for the PR when it is ready.'
       : 'No repo that ships as a PR has changes, so I opened nothing. Use `!diff`.' });
@@ -2592,7 +2637,8 @@ async function pollOne(key) {
         const cur = i === endAt && fresh(key), a = cur && askedShip(ev, cur, prOk(cur, cur.asked_by ?? cur.owner));
         if (cur?.held) sessions.patch(key, { held: null }); // the next turn reads the held message
         if (cur?.asked_pr) sessions.patch(key, { asked_pr: null }); // one request for the PR answers one turn
-        if (a) setTimeout(() => shipOnAsk(key, a).catch((e) => console.error('ship', key, e.message)), 1000);
+        const at = Date.now();
+        if (a) setTimeout(() => shipOnAsk(key, a, at).catch((e) => console.error('ship', key, e.message)), 1000);
       };
       // A Show-nothing turn end (No response requested) still ends the turn: acks and a pending ship.
       // A resume for Open PR or Push that found its work: the ship's result is the only news.

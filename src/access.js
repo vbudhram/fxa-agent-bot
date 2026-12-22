@@ -29,7 +29,7 @@ export function shipHeld(s) {
   const at = s?.then_wrap_at ?? Infinity;
   return (s?.last_person_at ?? 0) > at ? 'owner' : (s?.off_list_at ?? 0) > at ? 'list' : null;
 }
-// The agent's 'ship: pr' line on a ready turn: it writes one after every finished change. prOk: whether the
+// The agent's 'ship: pr' line on a ready turn: it writes one when a person asked for the PR, and for a change to an open PR. prOk: whether the
 // person behind the turn is on the team's PR list. A stack of more than one repo ships each changed repo that
 // ships as a PR (repo: a slug, or a list of them). Null: nothing to ship. A refusal only when the person asked
 // for the PR in words (s.asked_pr): else a read-only team, a person off the PR list, or no PR repo changed

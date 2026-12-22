@@ -1,4 +1,4 @@
-// The agent writes 'ship: pr' after every finished change. An owner off the PR list who asked only for a fix
+// The agent can write 'ship: pr' with no ask that the bot knows. An owner off the PR list who asked only for a fix
 // gets the ready reply with its buttons for someone on the list, not a refusal for a PR they never asked for.
 export default {
   title: 'A finished change from an owner off the PR list: no PR refusal, no PR, the buttons stay',

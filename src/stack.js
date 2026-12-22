@@ -162,7 +162,20 @@ const SHIP_ASK = /^(?:(?:open|ship|create|raise|make|send)(?:\s+(?:the|a|both|al
 const SHIP_WHERE = /^(?:where(?:'s|’s| is)|is there)\s+(?:the|a|my|our)\s+(?:prs?|pull requests?)(?:\s+(?:for|in|on)\s+(?:the\s+)?([\w./-]+)(?:\s+repo)?)?$/;
 // Words that ask for a PR inside a longer message ("looks good, open a PR"): the steer goes to the agent, and
 // a refusal for its 'ship: pr' is then an answer to what the person asked.
-export const asksForPr = (text) => /\b(pr|pull request)s?\b/i.test(String(text ?? '')) && /\b(open|make|create|ship|raise|send|put up)\b/i.test(String(text ?? ''));
+export const asksForPr = (text) => !noShip(text) && /\b(pr|pull request)s?\b/i.test(String(text ?? '')) && /\b(open|make|create|ship|raise|send|put up)\b/i.test(String(text ?? ''));
+// Words that want no PR, or no push, now: "don't open PR", "no PR yet", "cancel the PR", "don't push it".
+// {only: true} when the message says nothing more; null for any other text.
+const PR_WORD = "(?:prs?|pull requests?)\\b(?!\\s+(?:description|title|body|text|template|comments?)\\b)";
+const NO_SHIP = new RegExp([
+  `\\b(?:don['’]?t|do not)\\s+(?:\\w+\\s+){0,2}?(?:open|create|make|raise|send|submit|update|ship|push|put up)\\s+(?:(?:a|an|any|the|this|that|my|your|draft|new|another)\\s+)*${PR_WORD}`,
+  "\\b(?:don['’]?t|do not)\\s+(?:\\w+\\s+)?(?:open|ship|push)(?:\\s+(?:it|this|that|them|anything|the branch|yet|now|please))*\\s*(?=$|[.,!;:\\n])",
+  `^\\s*(?:(?:please|wait|actually|ok|okay|no)[\\s,]+)*(?:no|cancel|stop|abort|hold off on|hold)\\s+(?:(?:opening|the|that|this|a|my|draft)\\s+)*${PR_WORD}(?=(?:\\s+(?:yet|now|please|for now|thanks))*\\s*(?:$|[.,!;:\\n]))`,
+].join('|'), 'i');
+const NO_SHIP_FILLER = /\b(?:no|wait|stop|oh|hey|hold on|actually|please|pls|yet|now|for now|right now|just|sorry|ok|okay|thanks|thank you)\b/gi;
+export function noShip(text) {
+  const t = String(text ?? ''), m = t.match(NO_SHIP);
+  return m ? { only: !t.replace(m[0], ' ').replace(NO_SHIP_FILLER, ' ').replace(/[^\p{L}\p{N}]+/gu, '') } : null;
+}
 export function shipAsk(text) {
   const t = String(text ?? '').toLowerCase().replace(/[.!?,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!t || t.length > 60) return null;

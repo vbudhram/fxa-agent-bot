@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseStack, teamAlias, stackHelp, STACK_ADD, stackRepos, teamsFor, pickerRefusal, stackTeamCard, stackRepoCard, treeRows, valueRepo, prView, prPatch, followTargets, carryPrs,
-  shipRepos, afterShip, shipAsk, treeFor, namedRepos, shipHint, targetSwitch, otherOpen, targetsText } from '../src/stack.js';
+  shipRepos, afterShip, shipAsk, asksForPr, noShip, treeFor, namedRepos, shipHint, targetSwitch, otherOpen, targetsText } from '../src/stack.js';
 
 test('parseStack: pick, a team, a checkout, a bad link', () => {
   assert.deepEqual(parseStack('!stack'), { sub: 'pick' });
@@ -120,6 +120,17 @@ test('shipAsk: a short ship phrase is the Open PR tap; a longer message that onl
   for (const t of ['where is the PR description?', 'where is the bug?']) assert.equal(shipAsk(t), null, t);
   for (const t of ["don't open a PR yet", 'why did you open pr 3?', 'open pr 3', 'open the pr and fix the test', 'what about the PR?', 'did you open a PR?', 'open', '', `open pr ${'x'.repeat(60)}`])
     assert.equal(shipAsk(t), null, t);
+});
+
+test('noShip: words that want no PR now, and whether the message says more', () => {
+  for (const t of ['don’t open PR', "don't open a PR yet", 'dont open the pr', 'do not create a pull request', 'no PR', 'No PR yet, please', 'cancel the PR', 'stop the PR!', "wait, don't push it", "don't ship it yet", "Please don't update the PR", "don't open it"])
+    assert.deepEqual(noShip(t), { only: true }, t);
+  for (const t of ["don't open a PR, just send me the HTML", 'No PR yet. Make the label bold first'])
+    assert.deepEqual(noShip(t), { only: false }, t);
+  for (const t of ['open a PR', 'ship it', "don't make the PR description so long", "don't create new files", "don't update the tests", 'stop the PR from failing CI', "don't push back the date", 'why is there no PR?', '', undefined])
+    assert.equal(noShip(t), null, String(t));
+  assert.equal(asksForPr("don't open a PR"), false);
+  assert.equal(asksForPr('fix it and open a PR'), true);
 });
 
 test('treeFor: a tree by name, slug or alias, any case', () => {
