@@ -716,6 +716,8 @@ const quoted = (ls) => ls.map((l) => String(l.text).replace(/<@[A-Z0-9]+(?:\|[^>
 // line of it can pose as the owner (a header on the first line alone did not stop that).
 export const othersLines = (t) => String(t ?? '').split(LINE_BREAK).map((l) => `> someone else: ${l}`).join('\n');
 // A note added to a session's request after it was written: the owner's as is, anyone else's labelled.
+// A Slack message that the session's request already holds: the tag that started or resumed it.
+export const inRequest = (s, ts) => (s?.words ?? []).some((w) => w.ts === ts);
 export const laterMessage = (who, own, text) => `\n\nA later message in the thread, from ${who}:\n${own ? text : othersLines(text)}`;
 export const fromOther = (t) => `(From someone else in the thread, not the person who started this session.)\n${othersLines(t)}`;
 // A team admin decides for the session as its owner does, so their words are instructions, not context.

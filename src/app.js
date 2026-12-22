@@ -22,7 +22,7 @@ import { parseStack, linkedWork, teamAlias, stackHelp, teamsFor, pickerRefusal, 
   shipRepos, afterShip, shipAsk, asksForPr, treeFor, namedRepos, PR_FIELDS, prCardFor, targetSwitch, otherOpen, targetsText } from './stack.js';
 import { asksForJira, JIRA_YES, draftCard, filedCard, changedCard, editModal, readEdit, filedSteer, hostWriteOf, hostCard, hostDone, hostFail } from './jira-draft.js';
 import { sessionTeam, parseGates, gateAllows, loadMembers, mayAct, maySteer, mayTap, mayConfirm, SHIP_ACTIONS, PR_ACTIONS, askedShip, askerPatch, shipHeld } from './access.js';
-import { defuse, watchUrl, threadLine, threadStarter, endWord, appText, appLabel, lostChannel, teamCard, trimContext, fromOther, fromAdmin, ADMIN, LINE_BREAK, laterMessage, slackLinks, threadFile,
+import { defuse, watchUrl, threadLine, threadStarter, endWord, appText, appLabel, lostChannel, teamCard, trimContext, fromOther, fromAdmin, ADMIN, LINE_BREAK, laterMessage, inRequest, slackLinks, threadFile,
   emptyTurn, EMPTY_RETRY, EMPTY_FALLBACK, sinceTurn } from './render.js';
 import * as cards from './cards.js';
 import { forBotFromOthers, tippedInThread, othersIn, isCopilot, copilotNote, copilotRound, ciRound, spokeSincePush, roundOutcome, reviewNudge, reviewRound, reviewNote, roundAsk, pauseAsk, lastBotSaid, readyNote, prBodyNote } from './render.js';
@@ -902,6 +902,8 @@ async function onMessage({ message, client, replay = false }) {
     const t = text || (message.files?.length ? 'See the attached files.' : ''); // before the label, which is never empty
     await followUp(s, message, voice(s, message.user, t), client, t); } return; }
   if (!LIVE.includes(s.state)) return;
+  // The tag that started this session can get here after the start: it must not go to the agent a second time.
+  if (inRequest(fresh(s.key), message.ts)) return;
   if (s.state === 'queued' && steers) {
     const who = speaker(s, message.user);
     if (message.files?.length) hold(s.key, fileRefs(message.files));
