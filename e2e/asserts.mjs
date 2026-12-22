@@ -67,5 +67,13 @@ export function globalChecks({ view, botLog, stepOf }) {
   fail('no_double_post', twice(bot.filter((m) => !m.to)));
   fail('no_double_ephemeral', twice(bot.filter((m) => m.to)));
   fail('bot_errors', botLog.split('\n').filter((l) => /^E .*(TypeError|ReferenceError|SyntaxError|Cannot read|is not a function|event handler threw)/.test(l)).map((l) => l.slice(0, 160)));
+  fail('never_silent', silent(bot));
   return out;
 }
+
+// A running turn's status changes at least every QUIET_S seconds: the clock moves each 15 s, plus one poll.
+const QUIET_S = 25, RUNNING = /^(Getting ready|Picking up where|Working|Thinking|Finishing up|Looking into it|Making the change|Checking the change|Reviewing the change|Opening the PR|Updating the PR|Pushing the branch)\b[^\n]* · \d+[sm]/;
+export const silent = (msgs, now = Date.now()) => msgs.flatMap((m) => (m.shown ?? []).flatMap((x, i, a) => {
+  const s = Math.round(((a[i + 1]?.at ?? now) - x.at) / 1000);
+  return RUNNING.test(x.text) && s > QUIET_S ? [`#${m.seq} did not change for ${s}s: ${x.text.split('\n').at(-1).slice(0, 80)}`] : [];
+}));

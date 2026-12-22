@@ -1635,7 +1635,16 @@ function showWorking() {
   for (const k of at) if (now - (workingAt.get(k) ?? 0) >= WORKING_MS) { workingAt.set(k, now); send(k, 'is working…'); }
   for (const k of [...workingAt.keys()]) if (!at.has(k)) { workingAt.delete(k); send(k, ''); }
 }
-setInterval(showWorking, 1000);
+// A running session whose thread stops changing looks stuck: an error record, which the operator gets as a DM.
+const QUIET_MS = Number(process.env.FXA_QUIET_MS) || 60_000, UNNAMED_S = 20, upSince = Date.now(), alarmed = new Set();
+const alarm = (what, key, turn, text) => { const id = `${what}|${key}|${turn}`; if (!alarmed.has(id)) { alarmed.add(id); console.error(what, key, text); } };
+function watchQuiet() {
+  for (const s of sessions.all()) {
+    if (!here(s) || !s.status_ts || !s.busy_since || s.muted) continue;
+    if (Date.now() - Math.max(s.edit_at ?? 0, upSince) >= QUIET_MS) alarm('thread_quiet', s.key, s.status_ts, `the thread showed no change for ${QUIET_MS / 1000}s while the session was ${s.state}; it still says: ${String(s.status_text ?? '').split('\n').at(-1).slice(0, 120)}`);
+  }
+}
+setInterval(() => { showWorking(); watchQuiet(); }, 1000);
 const trailing = new Set(); // sessions with an edit waiting for its gap to end
 const MOVE_MS = Number(process.env.STATUS_MOVE_MS) || 60_000; // a status moves below new replies at most once a minute
 // The status is an edited message that everyone in the thread sees: a native stream shows its steps to one person only.
@@ -1819,6 +1828,7 @@ async function updateStatusNow(s, state, activity) {
     const rows = state === 'starting' ? null : { ...live.advanceRows(s, news), step_n: (s.step_n ?? 0) + news.length };
     // Setup lists its boot steps with their times; once it is over it is one ticked row at the top of the turn.
     const boot = activity.boot, cap = (t) => defuse(t.charAt(0).toUpperCase() + t.slice(1));
+    if (state === 'starting' && boot?.unnamed?.s >= UNNAMED_S) alarm('boot_step_unnamed', s.key, boot.unnamed.line, `setup waits on a step that the thread does not name: ${boot.unnamed.line}`);
     const bootRows = boot?.steps?.length ? boot.steps.map((x, i, a) => (i < a.length - 1 ? `✓ ${cap(x.step)} · ${x.s}s` : `› ${cap(x.step)}`)) : null;
     const ready = state !== 'starting' && boot?.done && !s.boot_shown ? { boot_row: `✓ Got ready · ${boot.total}s`, boot_shown: true, boot_s: boot.total } : {};
     const bootRow = ready.boot_row ?? s.boot_row;

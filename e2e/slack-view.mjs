@@ -7,7 +7,8 @@ export function createView({ names = {} } = {}) {
   const msgs = []; // {ts, channel, thread_ts, user|bot, text, blocks, to, edits, reactions:Set, deleted, seq}
   const calls = []; // {at, method, args}
   let clock = Math.floor(Date.now() / 1000) * 1e6, seq = 0, chg = 0, lastCall = Date.now();
-  const touch = (m) => { m.chg = ++chg; return m; };
+  // shown: what a bot message said and when, so a check can find a running status that stood still.
+  const touch = (m) => { m.chg = ++chg; if (m.bot && !m.to && (m.deleted || m.shown?.at(-1).text !== m.text)) (m.shown ??= []).push({ at: Date.now(), text: m.deleted ? '' : m.text }); return m; };
   const nextTs = () => { clock += 100; return `${Math.floor(clock / 1e6)}.${String(clock % 1e6).padStart(6, '0')}`; };
   const find = (channel, ts) => msgs.find((m) => m.channel === channel && m.ts === ts);
   let failPost = process.env.E2E_FAIL_POST ? new RegExp(process.env.E2E_FAIL_POST) : null;
