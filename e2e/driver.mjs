@@ -1,6 +1,6 @@
 // Plays a scenario's steps into the bot as Slack events, and waits on the fake Slack, not on sleeps.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { renameSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOT, toText } from './slack-view.mjs';
 import { stepChecks, globalChecks } from './asserts.mjs';
@@ -163,7 +163,9 @@ export async function runScenario(app, view, scenario) {
     try {
       if (step.advance !== undefined) {
         const s = ADVANCE[step.advance] ?? Number(step.advance);
-        writeFileSync(nowFile, String(Number(readFileSync(nowFile, 'utf8')) + s));
+        // A rename, so the fake ctl never reads a half-written clock.
+        writeFileSync(`${nowFile}.new`, String(Number(readFileSync(nowFile, 'utf8')) + s));
+        renameSync(`${nowFile}.new`, nowFile);
         notes.push({ t, seq: snap.seq + 0.5, text: `[advance ${step.advance}]` });
       }
       if (step.pause) await new Promise((r) => setTimeout(r, step.pause * 1000)); // real seconds: the PR follower runs every 30 s
