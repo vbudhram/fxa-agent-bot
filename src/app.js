@@ -431,12 +431,12 @@ async function followUp(s, message, text, client, route = text) {
 
 // quickStatus: the status a sandbox turn shows (an edited message), for the quick look's steps.
 // Quick looks with a live status: they share the workspace's chat.update budget with the sessions (editGap).
-let liveQuicks = 0;
+const liveQuicks = new Set();
 function quickStatus(p) {
   const t0 = Date.now(), asked = Number(p.acks?.[0]) * 1000 || 0;
   let ts = null, tick = null, closed = false, chain = Promise.resolve(), n = 0, lastStep = '', sent = '', sentAt = 0;
-  liveQuicks++;
-  const close = () => { if (!closed) liveQuicks--; closed = true; clearInterval(tick); };
+  liveQuicks.add(p);
+  const close = () => { liveQuicks.delete(p); closed = true; clearInterval(tick); };
   let rows = {};
   const finished = (summary) => doneBlock(summary, n ? live.lineRows(null, rows, Date.now(), true) : [], `quick-${t0}`);
   const at = () => ({ channel: p.channel, ts });
@@ -1616,15 +1616,26 @@ async function askerName(s) {
 // now: the job, so a folded panel says it in words, with the asker last; tail: the todo position or step count.
 function statusTitle(s, verb, ms, now, tail) {
   const who = s.asker_name ? `for ${defuse(s.asker_name)}` : '';
-  if (now) return { title: now, sub: [live.clock(ms), tail, who].filter(Boolean).join(' · ') };
-  return { title: `${verb === 'Setting up' ? readyWord(s) : verb}${who ? ` ${who}` : ''}`, sub: [live.clock(ms), tail].filter(Boolean).join(' · ') };
+  if (now) return { title: now, sub: [secs(ms), tail, who].filter(Boolean).join(' · ') };
+  return { title: `${verb === 'Setting up' ? readyWord(s) : verb}${who ? ` ${who}` : ''}`, sub: [secs(ms), tail].filter(Boolean).join(' · ') };
 }
 // A ship's title names the job: the agent's note there ("No blockers") reads as the answer.
 const shipTitle = (what) => (!what ? null : what.startsWith('Push') ? 'Pushing the branch' : what.replace(/^Open /, 'Opening ').replace(/^Update /, 'Updating ').replace(/ PR$/, ' the PR'));
 // Slack allows an app about 50 chat.update calls a minute in a workspace: one live turn edits every
 // 1.2 s, and turns at once share that budget. The clock alone moves every 15 s.
 const CLOCK_MS = 15_000;
-const editGap = () => Math.min(5000, 1200 * Math.max(1, sessions.all().filter((x) => x.status_ts && x.busy_since).length + liveQuicks));
+const editGap = () => Math.min(5000, 1200 * Math.max(1, sessions.all().filter((x) => x.status_ts && x.busy_since).length + liveQuicks.size));
+
+// Slack's own animated "FxAgent is working…" line in each thread with a live status. A post by the bot clears it
+// and Slack drops it after two minutes, so it is sent again.
+const WORKING_MS = 20_000, workingAt = new Map(); // "channel|thread_ts" -> when it was last sent
+function showWorking() {
+  const now = Date.now(), at = new Set([...sessions.all().filter((s) => here(s) && s.status_ts && s.busy_since && !s.muted), ...liveQuicks].map((x) => `${x.channel}|${x.thread_ts}`));
+  const send = (k, status) => { const [channel_id, thread_ts] = k.split('|'); app.client.apiCall('assistant.threads.setStatus', { channel_id, thread_ts, status }).catch((e) => console.error('working', e.data?.error ?? e.message)); };
+  for (const k of at) if (now - (workingAt.get(k) ?? 0) >= WORKING_MS) { workingAt.set(k, now); send(k, 'is working…'); }
+  for (const k of [...workingAt.keys()]) if (!at.has(k)) { workingAt.delete(k); send(k, ''); }
+}
+setInterval(showWorking, 1000);
 const trailing = new Set(); // sessions with an edit waiting for its gap to end
 const MOVE_MS = Number(process.env.STATUS_MOVE_MS) || 60_000; // a status moves below new replies at most once a minute
 // The status is an edited message that everyone in the thread sees: a native stream shows its steps to one person only.
