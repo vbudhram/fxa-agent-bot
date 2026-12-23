@@ -21,12 +21,12 @@ jobs:
         id: ctl
         run: |
           b="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
-          git ls-remote --exit-code --heads https://github.com/vbudhram/fxa-sandbox-ctl "$b" >/dev/null || b=main
+          git ls-remote --exit-code --heads https://github.com/mozilla/fxagent-ctl "$b" >/dev/null || b=main
           echo "ref=$b" >> "$GITHUB_OUTPUT"
       # The e2e runs fake-ctl from ../fxa-sandbox-ctl.
       - uses: actions/checkout@v4
         with:
-          repository: vbudhram/fxa-sandbox-ctl
+          repository: mozilla/fxagent-ctl
           ref: ${{ steps.ctl.outputs.ref }}
           path: fxa-sandbox-ctl
       - uses: actions/setup-node@v4
