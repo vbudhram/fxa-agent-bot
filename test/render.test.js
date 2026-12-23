@@ -63,8 +63,8 @@ test('PR follow-up posts only what changed', async () => {
   assert.deepEqual(prChanges({ ci: 'running', reviews: [] }, { url, ci: 'pass', reviews: [] }), [`CI passed. <${url}|Review and approve the PR>`]);
   assert.deepEqual(prChanges({ ci: 'running', reviews: [] }, { ci: 'pass', reviews: [] }), ['CI passed.']);
   const [draft] = prChanges({ ci: 'running', reviews: [] }, { url, ci: 'pass', draft: true, reviews: [] });
-  assert.deepEqual(draft.buttons, [['Mark ready for review', 'pr_ready']]);
-  assert.match(draft.text, /is a draft/);
+  assert.deepEqual(draft.buttons, [['Mark ready', 'pr_ready', 'primary']]);
+  assert.match(draft.text, /^\*The PR is ready for you\.\*.*still a draft: mark it ready/);
   const open = { url, state: 'OPEN', ci: 'running', reviews: [] };
   const [conflict] = prChanges(open, { ...open, mergeable: 'CONFLICTING' });
   assert.deepEqual(conflict.buttons, [['Rebase onto main', 'rebase_pr']]);
@@ -134,14 +134,14 @@ test('bot errors become records that group like the controller\'s', async () => 
 test('a ready turn offers Diff and PR only when files changed', () => {
   const ids = (m) => m.blocks.find((b) => b.type === 'actions')?.elements.map((e) => e.action_id) ?? [];
   assert.deepEqual(ids(render('agent-x', { type: 'turn_end', status: 'ready', text: 'Done.', changes: 0 })), []);
-  assert.deepEqual(ids(render('agent-x', { type: 'turn_end', status: 'ready', text: 'Done.', changes: 3 })), ['diff', 'open_pr', 'push_branch']);
-  assert.deepEqual(ids(render('agent-x', { type: 'turn_end', status: 'ready', text: 'Done.', changes: 3, pr: 'u' })), ['diff', 'open_pr']);
-  assert.deepEqual(ids(render('agent-x', { type: 'turn_end', status: 'ready', text: 'Done.', changes: 3, desktop: true })), ['diff', 'open_pr', 'push_branch', 'desktop']);
+  assert.deepEqual(ids(render('agent-x', { type: 'turn_end', status: 'ready', text: 'Done.', changes: 3 })), ['open_pr', 'diff']);
+  assert.deepEqual(ids(render('agent-x', { type: 'turn_end', status: 'ready', text: 'Done.', changes: 3, pr: 'u' })), ['open_pr', 'diff']);
+  assert.deepEqual(ids(render('agent-x', { type: 'turn_end', status: 'ready', text: 'Done.', changes: 3, desktop: true })), ['open_pr', 'diff', 'desktop']);
   // Unknown count (the runner did not answer): keep the buttons.
-  assert.deepEqual(ids(render('agent-x', { type: 'turn_end', status: 'ready', text: 'Done.' })), ['diff', 'open_pr', 'push_branch']);
+  assert.deepEqual(ids(render('agent-x', { type: 'turn_end', status: 'ready', text: 'Done.' })), ['open_pr', 'diff']);
   // A finished change the runner could not check: the buttons, and a warning above them.
   const u = render('agent-x', { type: 'turn_end', status: 'ready', untested: true, text: 'Done.', changes: 1 });
-  assert.deepEqual(ids(u), ['diff', 'open_pr', 'push_branch']);
+  assert.deepEqual(ids(u), ['open_pr', 'diff']);
   assert.match(JSON.stringify(u.blocks), /Not tested here/);
   assert.doesNotMatch(JSON.stringify(render('agent-x', { type: 'turn_end', status: 'ready', text: 'Done.', changes: 1 }).blocks), /Not tested here/);
 });
@@ -253,7 +253,7 @@ test('a long reply shows its first paragraphs, and Show more holds the rest', as
   assert.equal((splitReply(code)[0].match(/```/g) ?? []).length % 2, 0);
   const m = render('agent-x', { type: 'turn_end', status: 'ready', text: long, changes: 2 });
   assert.equal(m.more, more);
-  assert.deepEqual(m.blocks.at(-1).elements.map((e) => e.action_id), ['more', 'diff', 'open_pr', 'push_branch']);
+  assert.deepEqual(m.blocks.at(-1).elements.map((e) => e.action_id), ['more', 'open_pr', 'diff']);
   assert.equal(render('agent-x', { type: 'turn_end', status: 'needs-input', text: 'Short.' }).more, undefined);
   assert.equal(render('agent-x', { type: 'turn_end', status: 'needs-input', text: long }).more, undefined);
 });
@@ -349,7 +349,7 @@ test('one review reminder a day after CI passed with no person reviewing', async
   // Once for each PR: CI passed again after a push, and the reminder does not come back.
   assert.equal(reviewNudge(cur, 5000, 1000, 5000 + NUDGE_MS), null);
   assert.equal(reviewNudge({ ...cur, reviews: [{ login: 'rev1', state: 'COMMENTED' }] }, 1000, null, 1000 + NUDGE_MS), null);
-  assert.deepEqual(reviewNudge({ ...cur, draft: true }, 1000, null, 1000 + NUDGE_MS).buttons, [['Mark ready for review', 'pr_ready']]);
+  assert.deepEqual(reviewNudge({ ...cur, draft: true }, 1000, null, 1000 + NUDGE_MS).buttons, [['Mark ready', 'pr_ready', 'primary']]);
   assert.equal(reviewNudge({ ...cur, ci: 'running' }, null, null, 1000 + NUDGE_MS), null);
   assert.match(reviewNudge(cur, 1000, null, 1000 + NUDGE_MS, true), /My question above still waits for your answer\.$/);
   assert.match(reviewNudge({ ...cur, requested: ['rev1', 'fxa-team'] }, 1000, null, 1000 + NUDGE_MS), /GitHub asked rev1 and fxa-team to review it\. Remind them, or ask another reviewer\.$/);
@@ -567,7 +567,7 @@ test('turn_end in a team stack: a row for each changed repo, no single Open PR r
   const m = render('agent-1', { type: 'turn_end', status: 'ready', text: 'Done.', changes: 3,
     trees: [{ name: 'fxa', slug: 'mozilla/fxa', out: 'pr', changes: 2, pr: null }, { name: 'pyfxa', slug: 'mozilla/PyFxA', out: 'diff', changes: 1 }] });
   const rows = m.blocks.filter((b) => b.type === 'actions').map((b) => b.elements.map((e) => `${e.action_id}:${e.value}`));
-  assert.deepEqual(rows, [['diff:agent-1|mozilla/fxa', 'open_pr:agent-1|mozilla/fxa', 'push_branch:agent-1|mozilla/fxa'], ['diff:agent-1|mozilla/PyFxA']]);
+  assert.deepEqual(rows, [['open_pr:agent-1|mozilla/fxa', 'diff:agent-1|mozilla/fxa'], ['diff:agent-1|mozilla/PyFxA']]);
   assert.match(render('agent-1', { type: 'pr', url: 'https://github.com/mozilla/PyFxA/pull/3', repo: 'mozilla/PyFxA' }).text, /^Draft PR is up in mozilla\/PyFxA: /);
 });
 
@@ -842,8 +842,8 @@ test('render: once a PR is open, a ready turn offers Update PR and no Push branc
   const ids = (m) => m.blocks.flatMap((b) => b.elements ?? []).map((e) => e.action_id);
   const labels = (m) => m.blocks.flatMap((b) => b.elements ?? []).map((e) => e.text?.text);
   const m = render('agent-x', { type: 'turn_end', status: 'ready', text: 'Done.', changes: 3, pr: 'https://github.com/mozilla/fxa/pull/1' });
-  assert.deepEqual(ids(m), ['diff', 'open_pr']);
-  assert.deepEqual(labels(m), ['Diff', 'Update PR']);
+  assert.deepEqual(ids(m), ['open_pr', 'diff']);
+  assert.deepEqual(labels(m), ['Update PR', 'Diff']);
 });
 
 test('roundOutcome: a round that changed files and asked nothing updates the PR; only a large one counts toward the cap', async () => {

@@ -226,31 +226,29 @@ test('no data field can inject a link or a mention, in any card or its fallback'
   }
 });
 
-test('prFromStatus maps the controller PR status to the card, with Open as its only button', () => {
+test('prFromStatus is plain lines: the head or the link, one small line of state, and no button', () => {
   const url = 'https://github.com/mozilla/fxa/pull/12';
   const c = C.prFromStatus({ url, state: 'OPEN', draft: true, ci: 'running', mergeable: 'CONFLICTING', jira: 'FXA-1',
-    reviews: [{ login: 'ana', state: 'CHANGES_REQUESTED' }, { login: 'copilot-pull-request-reviewer', state: 'COMMENTED' }] }, { key: 'agent-1' });
-  const card = c.blocks[0];
-  assert.equal(card.type, 'card');
-  assert.match(card.title.text, /^#12/);
-  assert.match(card.subtitle.text, /^Merge conflict/);
-  assert.match(card.body.text, /^CI running/);
-  assert.match(card.subtext.text, /Changes requested by ana/);
-  assert.doesNotMatch(card.subtext.text, /copilot/i);
-  assert.deepEqual(card.actions.map((a) => a.action_id), ['wo_open']);
-  assert.ok(c.fallback.every((b) => b.type !== 'actions'), 'the fallback keeps only the Open link');
+    reviews: [{ login: 'ana', state: 'CHANGES_REQUESTED' }, { login: 'copilot-pull-request-reviewer', state: 'COMMENTED' }] }, {});
+  const [top, line] = c.blocks;
+  assert.deepEqual(c.blocks.map((b) => b.type), ['section', 'context']);
+  assert.equal(top.text.text, `*<${url}|#12>*`);
+  assert.match(line.elements[0].text, /^Merge conflict · ⏳ CI running · changes requested by ana · Jira /);
   assert.match(c.text, /PR #12 is draft/);
+  assert.equal(C.prFromStatus({ url, state: 'OPEN' }, { head: 'Draft PR is up' }).blocks[0].text.text, 'Draft PR is up');
 });
 
-test('prFromStatus: merged and closed, CI none and pass, and a team stack names its repo', () => {
-  const url = 'https://github.com/mozilla/PyFxA/pull/7';
-  assert.match(C.prFromStatus({ url, state: 'MERGED', ci: 'pass', reviews: [{ login: 'bo', state: 'APPROVED' }] }, { key: 'k', repo: 'mozilla/PyFxA' }).blocks[0].subtitle.text, /^Merged · mozilla\/PyFxA/);
-  assert.match(C.prFromStatus({ url, state: 'CLOSED', ci: 'none', reviews: [] }, { key: 'k' }).blocks[0].body.text, /No CI result yet/);
-  assert.equal(C.prFromStatus(null, { key: 'k' }), null);
-  const open = { url, state: 'OPEN', ci: 'pass', reviews: [] };
-  assert.match(C.prFromStatus(open, { key: 'k', rounds: 2, roundsMax: 2 }).blocks[0].subtext.text, /Large fixes I pushed without asking: 2 of 2 allowed$/);
-  assert.doesNotMatch(C.prFromStatus(open, { key: 'k', rounds: 0, roundsMax: 2 }).blocks[0].subtext.text, /Large fixes/);
-  assert.match(JSON.stringify(C.prFromStatus(open, { key: 'k', rounds: 1, roundsMax: 3 }).fallback), /Large fixes I pushed without asking: 1 of 3/);
+test('prFromStatus: merged and closed, CI none, pass and fail, and a team stack names its repo', () => {
+  const url = 'https://github.com/mozilla/PyFxA/pull/7', line = (cur, o) => C.prFromStatus({ url, ...cur }, o).blocks[1].elements[0].text;
+  assert.equal(line({ state: 'MERGED', ci: 'pass', reviews: [{ login: 'bo', state: 'APPROVED' }] }), 'Merged');
+  assert.equal(line({ state: 'CLOSED', ci: 'none' }), 'Closed');
+  assert.equal(line({ state: 'OPEN', ci: 'none' }), 'Open · no CI result yet · ⏳ no review yet');
+  assert.equal(line({ state: 'OPEN', ci: 'fail', failing: ['unit', 'lint', 'x'] }), 'Open · ❌ CI failed on unit, lint · ⏳ no review yet');
+  assert.equal(line({ state: 'OPEN', ci: 'pass', reviews: [{ login: 'bo', state: 'APPROVED' }] }), 'Open · ✅ CI passed · ✅ approved by bo');
+  assert.match(C.prFromStatus({ url, state: 'OPEN' }, { repo: 'mozilla/PyFxA' }).blocks[0].text.text, /mozilla\/PyFxA #7/);
+  assert.equal(C.prFromStatus(null), null);
+  assert.match(line({ state: 'OPEN', ci: 'pass' }, { rounds: 2, roundsMax: 2 }), /large fixes I pushed without asking: 2 of 2 allowed$/);
+  assert.doesNotMatch(line({ state: 'OPEN', ci: 'pass' }, { rounds: 0, roundsMax: 2 }), /large fixes/);
 });
 
 test('the PR card changes when Jira or CI none and running change, where the old line did not', async () => {
@@ -259,7 +257,7 @@ test('the PR card changes when Jira or CI none and running change, where the old
   const pairs = [[{ ...base, ci: 'none' }, { ...base, ci: 'running' }], [{ ...base, ci: 'pass' }, { ...base, ci: 'pass', jira: 'FXA-1' }]];
   for (const [a, b] of pairs) {
     assert.equal(prCard(a), prCard(b), 'the old line could not tell these apart');
-    assert.notEqual(JSON.stringify(C.prFromStatus(a, { key: 'k' }).blocks), JSON.stringify(C.prFromStatus(b, { key: 'k' }).blocks));
+    assert.notEqual(JSON.stringify(C.prFromStatus(a).blocks), JSON.stringify(C.prFromStatus(b).blocks));
   }
 });
 

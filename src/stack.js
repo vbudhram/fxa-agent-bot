@@ -120,11 +120,11 @@ export function treeRows(key, trees, { readOnly = false } = {}) {
   const own = (t) => {
     const name = String(t.name || t.slug.split('/')[1]).slice(0, 30);
     const ship = readOnly || t.out !== 'pr' ? [] : t.pr ? [[`Update PR · ${name}`, 'open_pr']] : [[`Open PR · ${name}`, 'open_pr'], [`Push · ${name}`, 'push_branch']];
-    return [[`Diff · ${name}`, 'diff'], ...ship];
+    return [...ship.slice(0, 1), [`Diff · ${name}`, 'diff'], ...ship.slice(1)];
   };
   const prs = changed.filter((t) => own(t).length > 1);
-  if (prs.length < 2) return changed.map((t) => ({ type: 'actions', elements: own(t).map(([label, action]) => ({
-    type: 'button', text: pt(label), action_id: action, value: `${key}|${t.slug}` })) }));
+  if (prs.length < 2) return changed.map((t) => ({ type: 'actions', elements: own(t).filter(([, a]) => a !== 'push_branch').map(([label, action]) => ({
+    type: 'button', text: pt(label), action_id: action, value: `${key}|${t.slug}`, ...(action === 'open_pr' ? { style: 'primary' } : {}) })) }));
   return [{ type: 'actions', elements: [
     { type: 'button', style: 'primary', text: pt(`${prs.every((t) => t.pr) ? 'Update' : 'Open'} ${prs.length} PRs`), action_id: 'open_prs', value: key },
     { type: 'button', text: pt('Diff'), action_id: 'diff', value: key },

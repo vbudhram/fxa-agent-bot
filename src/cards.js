@@ -292,18 +292,19 @@ export const BUILDERS = Object.fromEntries(Object.entries(RAW).map(([k, f]) => [
 export const { pr, turn, tools, jira, sentry, ci, review, tests, deploy, grafana, status, sessions, end, bot } = BUILDERS;
 
 // The thread's PR card, from the controller's pr-status (session_pr_status) for one session.
-// Open is its only button: the PR notes keep their own buttons, which carry the reviewer and repo.
-export function prFromStatus(cur, { key, repo, rounds, roundsMax } = {}) {
+// It has no button, because its first line links the PR: the PR notes keep their own buttons, which carry the reviewer and repo.
+export function prFromStatus(cur, { head = '', repo, rounds, roundsMax } = {}) {
   if (!cur?.url) return null;
-  const people = (st) => (cur.reviews ?? []).filter((r) => r.state === st && !isCopilot(r.login)).map((r) => r.login);
-  const c = pr({ key, repo, url: cur.url, number: Number(String(cur.url).match(/\/pull\/(\d+)$/)?.[1]) || 0,
-    state: cur.state === 'MERGED' ? 'merged' : cur.state === 'CLOSED' ? 'closed' : 'open', draft: cur.draft,
-    ci: cur.ci === 'running' ? 'pending' : cur.ci, failing: cur.failing, mergeable: cur.mergeable, jira: cur.jira,
-    approvers: people('APPROVED'), changers: people('CHANGES_REQUESTED'), rounds, rounds_max: roundsMax });
-  const open = (b) => (b?.type === 'button' ? b.action_id === 'wo_open' : true);
-  const strip = (bl) => bl.map((b) => (b.type === 'card' ? { ...b, actions: (b.actions ?? []).filter(open) }
-    : b.type === 'actions' ? { ...b, elements: b.elements.filter(open) } : b)).filter((b) => b.type !== 'actions' || b.elements.length);
-  return { text: c.text, blocks: strip(c.blocks), fallback: strip(c.fallback) };
+  const people = (st) => (cur.reviews ?? []).filter((r) => r.state === st && !isCopilot(r.login)).map((r) => cut(r.login, 40)).slice(0, 3).join(', ');
+  const n = Number(String(cur.url).match(/\/pull\/(\d+)$/)?.[1]) || 0, live = !['MERGED', 'CLOSED'].includes(cur.state);
+  const state = live ? (cur.draft ? 'draft' : 'open') : cur.state.toLowerCase(), approved = people('APPROVED'), asked = people('CHANGES_REQUESTED');
+  const ci = cur.ci === 'pass' ? '✅ CI passed' : cur.ci === 'fail' ? `❌ CI failed on ${(cur.failing ?? []).slice(0, 2).map(pill).join(', ') || 'a check'}` : cur.ci === 'running' ? '⏳ CI running' : 'no CI result yet';
+  const review = asked ? `changes requested by ${asked}` : approved ? `✅ approved by ${approved}` : '⏳ no review yet';
+  // The large fixes the bot pushed on its own, against the team's cap, once one ran: a tap is needed after the cap.
+  const fixes = num(rounds) > 0 && `large fixes I pushed without asking: ${num(rounds)} of ${num(roundsMax)} allowed`;
+  const line = dot(cap(live && cur.mergeable === 'CONFLICTING' ? 'merge conflict' : state), ...(live ? [ci, review] : []), cur.jira && `Jira ${link(jiraUrl(cur.jira), cur.jira)}`, fixes);
+  return { text: plain(`PR #${n} is ${state}. ${line}`),
+    blocks: [sec(head || `*${link(cur.url, `${repo ? `${repo} ` : ''}#${n}`)}*`), ctx(line)] };
 }
 
 // Agent card protocol: a fenced ```fxa-card {"kind","ref"}``` block. Only kind and ref are read.

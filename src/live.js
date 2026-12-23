@@ -106,21 +106,20 @@ export function advanceRows(rows, news, now = Date.now()) {
 }
 // The panel's body: the todos when there are any, else the stage rows, the running one marked ›.
 // The running row shows whole minutes only, so the clock alone never changes the rows.
-// over: the turn ended, so no row runs.
 // thought: the newest sentence of the agent's thinking, while it thinks.
 const NOW = '   '; // the line under the running row: what happens this second
-export function lineRows(st, rows, now = Date.now(), over = false, thought = '') {
-  const todos = todoRows(st ?? start()), act = over ? '' : thought ? `Thinking: ${thought}` : rows?.cur_act ? defuse(rows.cur_act) : '';
-  if (todos.length) { const cur = over ? null : currentRow(todos); return todos.flatMap((r) => [`${r.status === 'complete' ? '✓' : r.id === cur ? '›' : '○'} ${r.title}`, ...(r.id === cur && act ? [NOW + act] : [])]); }
+export function lineRows(st, rows, now = Date.now(), thought = '') {
+  const todos = todoRows(st ?? start()), act = thought ? `Thinking: ${thought}` : rows?.cur_act ? defuse(rows.cur_act) : '';
+  if (todos.length) { const cur = currentRow(todos); return todos.flatMap((r) => [`${r.status === 'complete' ? '✓' : r.id === cur ? '›' : '○'} ${r.title}`, ...(r.id === cur && act ? [NOW + act] : [])]); }
   const past = (rows?.rows_done ?? []).filter((r) => r?.kind === 'past').map((r) => `✓ ${r.text}${r.ms >= 1000 ? ` · ${clock(r.ms)}` : ''}`);
   if (rows?.cur_note) { const ms = now - (rows.note_since ?? now);
-    return [...past, `${over ? '✓' : '›'} ${rows.cur_note}${ms >= (over ? 1000 : 60_000) ? ` · ${clock(ms)}` : ''}`, ...(act ? [NOW + act] : [])]; }
+    return [...past, `› ${rows.cur_note}${ms >= 60_000 ? ` · ${clock(ms)}` : ''}`, ...(act ? [NOW + act] : [])]; }
   const all = (rows?.rows_done ?? []).filter((r) => r?.kind), running = rows?.cur_count ? rows.cur_kind : null;
   if (running && !all.some((r) => r.kind === running)) all.push({ kind: running, ms: 0 });
   return all.flatMap((r) => {
-    const live = r.kind === running, ms = r.ms + (live ? now - (rows.cur_since ?? now) : 0), run = live && !over;
-    const time = ms >= (run ? 60_000 : 1000) ? ` · ${clock(ms)}` : '';
-    return run ? [`› ${defuse(rows.cur_label)}${time}`, ...(act ? [NOW + act] : [])] : [`✓ ${PAST[r.kind] ?? 'Explored the code'}${time}${filesText(r.files?.map(defuse))}`];
+    const live = r.kind === running, ms = r.ms + (live ? now - (rows.cur_since ?? now) : 0);
+    const time = ms >= (live ? 60_000 : 1000) ? ` · ${clock(ms)}` : '';
+    return live ? [`› ${defuse(rows.cur_label)}${time}`, ...(act ? [NOW + act] : [])] : [`✓ ${PAST[r.kind] ?? 'Explored the code'}${time}${filesText(r.files?.map(defuse))}`];
   });
 }
 // The agent's latest note for the status title: the first whole sentence of its newest text block.

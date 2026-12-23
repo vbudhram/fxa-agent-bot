@@ -5,8 +5,8 @@ import { hasFxaStack, isJiraKey, jiraLink, teamProject } from './teams.js';
 // never invents status.
 const buttons = (key, ...names) => ({
   type: 'actions',
-  elements: names.map(([label, action]) => ({
-    type: 'button', text: { type: 'plain_text', text: label }, action_id: action, value: key,
+  elements: names.map(([label, action, style]) => ({
+    type: 'button', text: { type: 'plain_text', text: label }, action_id: action, value: key, ...(style ? { style } : {}),
   })),
 });
 
@@ -163,7 +163,7 @@ Reply in at most 4 lines, and end with 'status: ready'.`;
 
 // GitHub says UNKNOWN while it recomputes mergeability, after each push to main: keep the last known value.
 export const settleMergeable = (prev, cur) => !cur || ['MERGEABLE', 'CONFLICTING'].includes(cur.mergeable) || !prev?.mergeable ? cur : { ...cur, mergeable: prev.mergeable };
-const READY = ['Mark ready for review', 'pr_ready'];
+const READY = ['Mark ready', 'pr_ready', 'primary'];
 // What changed on the PR: a string, or { text, buttons } when the owner can act on it.
 // ciByRound: an automatic round posts the CI failure itself (ciNote); endByStop: the
 // session's stop posts the merge or close (prEndedNote). Either way, one message, not two.
@@ -181,8 +181,8 @@ export function prChanges(prev, cur, { ciByRound = false, endByStop = false, jir
     const infraOnly = cur.failing.length && cur.failing.every((n) => cur.infra.includes(n));
     out.push(`CI failed: ${esc(cur.failing.join(', '))}.${infraOnly ? ' That is a known failure in the repo\'s CI setup, not in the change.' : ''}${checks}`);
   } else if (cur.ci !== was.ci && cur.ci === 'pass') {
-    // A post, not the card: the thread's PR card has only Open (cards.prFromStatus), so this is the one Mark ready.
-    out.push(cur.draft ? { text: `CI passed.${link('The PR')} is a draft, so nobody can merge it yet. Mark it ready, and GitHub asks the code owners for review.`, buttons: [READY] }
+    // A post, not the card: the thread's PR message has no button (cards.prFromStatus), so this is the one Mark ready.
+    out.push(cur.draft ? { text: `*The PR is ready for you.*${link('The PR')} passed CI. It is still a draft: mark it ready, and GitHub asks the code owners for review.`, buttons: [READY] }
       : `CI passed.${link('Review and approve the PR')}`);
   }
   if (cur.state === 'OPEN' && cur.mergeable === 'CONFLICTING' && was.mergeable !== 'CONFLICTING') {
@@ -380,9 +380,9 @@ export function render(key, ev) {
       // A team stack: a row for each changed repo (treeRows), each shipping on its own.
       const trees = ev.status === 'ready' && Array.isArray(ev.trees) ? treeRows(key, ev.trees, { readOnly: Boolean(ev.read_only) }) : [];
       const row = [...(more ? [['Show more', 'more']] : []),
-        // No changed file: nothing to diff or ship. Push branch only before a PR; after it, Update PR pushes.
+        // No changed file: nothing to diff or ship. A push with no PR is a command (!push).
         // A read-only profile ships nothing: Diff only.
-        ...(ev.status === 'ready' && ev.changes !== 0 && !Array.isArray(ev.trees) ? [['Diff', 'diff'], ...(ev.read_only ? [] : ev.pr ? [['Update PR', 'open_pr']] : [['Open PR', 'open_pr'], ['Push branch', 'push_branch']])] : []),
+        ...(ev.status === 'ready' && ev.changes !== 0 && !Array.isArray(ev.trees) ? [...(ev.read_only ? [] : [[ev.pr ? 'Update PR' : 'Open PR', 'open_pr', 'primary']]), ['Diff', 'diff']] : []),
         // team: the session's team. Without the FxA stack the desktop has nothing to try the change in.
         ...(ev.status === 'ready' && ev.changes !== 0 && ev.desktop && hasFxaStack(ev.team) ? [['Try it in Firefox', 'desktop']] : [])];
       // untested: the host found a finished change that the runner could not check.

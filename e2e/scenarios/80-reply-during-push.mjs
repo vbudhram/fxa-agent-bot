@@ -5,8 +5,8 @@ export default {
   people: { A: 'owner, allowed' },
   steps: [
     { A: '@bot fix the blur on the verify code input' },
-    { advance: 'setup' }, { advance: 'turn', wait: { buttons: /Push branch/ } },
-    { A: { tap: 'Push branch' }, wait: 'none' },
+    { advance: 'setup' }, { advance: 'turn', wait: { buttons: /Open PR/ } },
+    { A: '!push', wait: 'none' },
     { A: 'also check the label colour', expect: { ephemeral: { to: 'A', match: /^(?![\s\S]*PR is open)[\s\S]*pushing the branch[\s\S]*I kept it as context/ }, noReaction: { name: 'eyes' }, noCtl: 'steer' } },
   ],
   judge: 'The note during the push says what the bot is doing and when the kept message is used, and never mentions a PR.',

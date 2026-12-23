@@ -92,12 +92,10 @@ test('the panel shows one row per stage with its time and files, in the order th
   r = advanceRows(r, ['Running npx jest a'], t + 95_000);
   r = advanceRows(r, ['Reading b.ts'], t + 125_000);
   assert.deepEqual(lineRows(start(), r, t + 130_000), ['› Reading files', '   Reading b.ts', '✓ Searched the code · 1m', '✓ Edited files · 25s · a.ts', '✓ Ran checks · 30s']);
-  // once the turn is over no row runs
-  assert.deepEqual(lineRows(start(), r, t + 130_000, true)[0], '✓ Read files · 5s · a.ts, b.ts');
   // a file counts once; past two, the rest is a number; a command shows only its file
   const many = advanceRows({}, ['Reading `a.ts`', 'Reading b.ts', 'Reading a.ts', 'Reading c.ts', 'Reading d.ts', 'Running cat secret.txt'], t);
   assert.deepEqual(lineRows(start(), many, t), ['› Reading files', '   Reading secret.txt']);
-  assert.deepEqual(lineRows(start(), many, t, true), ['✓ Read files · a.ts, b.ts and 3 more']);
+  assert.deepEqual(lineRows(start(), advanceRows(many, ['Editing a.ts'], t), t)[0], '✓ Read files · a.ts, b.ts and 3 more');
   // under a minute the running row has no time, so the clock alone never changes the rows
   assert.deepEqual(lineRows(start(), advanceRows({}, ['Running node x.js'], t), t + 59_000), ['› Searching the code']);
   // records from before this layout still render
@@ -105,7 +103,6 @@ test('the panel shows one row per stage with its time and files, in the order th
   assert.deepEqual(lineRows(start(), { rows_done: [{ kind: 'explore', ms: 5000 }] }, t), ['✓ Explored the code · 5s']);
   const todos = reduce(start(), { type: 'todos', items: [{ content: 'a', status: 'completed' }, { content: 'b', status: 'in_progress' }, { content: 'c', status: 'pending' }] });
   assert.deepEqual(lineRows(todos, r), ['✓ a', '› b', '   Reading b.ts', '○ c']);
-  assert.deepEqual(lineRows(todos, r, t, true), ['✓ a', '○ b', '○ c']);
   assert.equal(progress(todos), 'step 2 of 3');
   assert.equal(progress(start()), null);
 });
@@ -168,8 +165,7 @@ test("the agent's notes stay in the panel, each with its time, and what it does 
   r = advanceRows(r, [{ note: 'I trace the tokens' }, 'Running make'], t + 90_000);
   r = advanceRows(r, [{ note: 'I check the signature' }, 'Running grep -rn "hawk\\|bearer" src'], t + 180_000);
   assert.deepEqual(lineRows(start(), r, t + 180_000), ['✓ Waited · 1m', '✓ I trace the tokens · 2m', '› I check the signature', '   Searching for "hawk" and "bearer"']);
-  assert.deepEqual(lineRows(start(), r, t + 180_000, false, 'The id is signed').at(-1), '   Thinking: The id is signed');
-  assert.deepEqual(lineRows(start(), r, t + 185_000, true), ['✓ Waited · 1m', '✓ I trace the tokens · 2m', '✓ I check the signature · 5s']);
+  assert.deepEqual(lineRows(start(), r, t + 180_000, 'The id is signed').at(-1), '   Thinking: The id is signed');
   assert.equal(fullNote('The `id` is signed. I check <it>. Then half a sent'), 'The id is signed. I check it');
   assert.equal(lastThought('**Plan** First I read. Then I compare both. Now'), 'Then I compare both');
   assert.equal(lastThought('Half a sent'), '');

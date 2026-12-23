@@ -9,7 +9,7 @@ export default {
     { advance: 2, wait: { text: /✓ Waited[^\n]*\n› I'll trace how the token server issues its tokens[^\n]*\n +Reading auth\.rs/ } },
     { advance: 3, wait: { text: /✓ I'll trace how[^\n]*\n› The signed id is almost a bearer token[^\n]*\n +(Searching for "hawk" and "bearer"|Thinking: Then I compare the two schemes)/ } },
     { advance: 1, wait: { text: /\n +Thinking: Then I compare the two schemes/ } },
-    { advance: 'turn', wait: 'turn_end', expect: { text: /✓ I'll trace how[^\n]*\n✓ The signed id is almost[^\n]*.*Here is what it takes/s } },
+    { advance: 'turn', wait: 'turn_end', expect: { text: /Here is what it takes\.\n[^\n]*Worked for/ } },
   ],
-  judge: 'The live panel reads as a train of thought: each note stays, and one line below the newest says what happens now.',
+  judge: 'The live status reads as a train of thought: each note stays, and one line below the newest says what happens now.',
 };

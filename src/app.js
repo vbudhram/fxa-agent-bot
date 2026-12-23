@@ -10,7 +10,7 @@ import { installErrorLog, slackRetry } from './errors.js';
 import * as sessions from './sessions.js';
 import * as inflight from './inflight.js';
 import * as live from './live.js';
-import { statusMessage, doneBlock } from './status.js';
+import { statusMessage, doneBlock, withDone } from './status.js';
 import { pollEvery, reachable, missed, replayMark, replayable, mediaDue, mediaSettled } from './poll.js';
 import * as unfurl from './unfurl.js';
 import { resolveProfile, mayStart, isAdmin, mayOpenPr, askAdmins, defaultTeam, teamPeople } from './profile.js';
@@ -438,14 +438,12 @@ function quickStatus(p) {
   liveQuicks.add(p);
   const close = () => { liveQuicks.delete(p); closed = true; clearInterval(tick); };
   let rows = {};
-  const finished = (summary) => doneBlock(summary, n ? live.lineRows(null, rows, Date.now(), true) : [], `quick-${t0}`);
   const at = () => ({ channel: p.channel, ts });
   const run = (fn) => (chain = chain.then(fn).catch((e) => console.error('quick_status', e.data?.error ?? e.message)));
   run(async () => {
     // The same look as a sandbox turn's status.
     const who = { asker_name: await askerName({ acks: p.acks, owner: p.owner }) };
-    const msg = () => statusMessage({ ...statusTitle(who, 'Working', Date.now() - t0, live.headline(null, rows), n ? stepCount(n) : null), rows: live.lineRows(null, rows),
-      id: `quick-${t0}` });
+    const msg = () => statusMessage({ ...statusTitle(who, 'Working', Date.now() - t0, live.headline(null, rows), n ? stepCount(n) : null), rows: live.lineRows(null, rows) });
     ({ ts } = await app.client.chat.postMessage({ channel: p.channel, thread_ts: p.thread_ts, ...msg() }));
     if (!closed) p.onStatus?.(ts);
     // answer() or done() may come before this run ends: then no timer, or it would edit a closed status.
@@ -468,7 +466,7 @@ function quickStatus(p) {
       close();
       return run(async () => {
         const summary = doneLine('Done', n, Date.now() - t0, asked ? Date.now() - asked : 0);
-        const blocks = [finished(summary), ...(msg.blocks ?? [md(msg.text)])];
+        const blocks = withDone(msg.blocks ?? [md(msg.text)], doneBlock(summary));
         try { if (!ts) throw new Error('no status'); await app.client.chat.update({ ...at(), text: msg.text, blocks }); }
         catch { await app.client.chat.postMessage({ channel: p.channel, thread_ts: p.thread_ts, text: msg.text, blocks }); }
       });
@@ -482,7 +480,7 @@ function quickStatus(p) {
         // its place, one status per turn, and its findings go to the session.
         if (word === HANDOFF || (!n && word !== 'Done')) { await app.client.chat.delete(at()).catch(() => {}); return; }
         const summary = doneLine(word, n, Date.now() - t0, word === 'Done' && asked ? Date.now() - asked : 0);
-        await app.client.chat.update({ ...at(), text: summary, blocks: [finished(summary)] });
+        await app.client.chat.update({ ...at(), text: summary, blocks: [doneBlock(summary)] });
       });
     },
   };
@@ -1660,11 +1658,6 @@ const MOVE_MS = Number(process.env.STATUS_MOVE_MS) || 60_000; // a status moves 
 const unsent = new Map(); // key → steps not yet shown in the status
 // status_kind: a field old records may hold ('stream' or 'line'); nothing reads it, and a clear drops it.
 const STATUS_CLEAR = { status_ts: null, status_kind: null, busy_since: null, last_act: null, last_detail: null, last_step: null, step_n: null, task_n: null, cur_kind: null, cur_count: null, cur_label: null, cur_since: null, cur_act: null, cur_note: null, note_since: null, cur_lines: null, title_at: null, rows_done: null, interrupted: null, wrap_done: null, wrap_by: null, boot_row: null, status_below: null, moved_at: null };
-// The finished turn's panel, folded: every work row, ticked. A step that came after the last edit counts too.
-const donePanel = (s, summary, extra) => {
-  const r = live.advanceRows(s, unsent.get(s.key) ?? []), rows = [...(s.boot_row ? [s.boot_row] : []), ...live.lineRows(liveTurn.get(s.key)?.st, r, Date.now(), true)];
-  return doneBlock(summary, rows, `${s.key}-${s.status_opened_at ?? s.busy_since}`, extra);
-};
 const turnSummary = (s, word) => {
   const n = s.step_n ?? 0, took = secs(Date.now() - (s.busy_since ?? Date.now()));
   // The Slack time of the first message this turn answers.
@@ -1695,11 +1688,11 @@ const finishTurn = (key, msg, ev) => serial(key, async function finishTurn() {
     if (!body.length) body.push(md(ev.text || EMPTY_FALLBACK));
     try {
       // Rewrite the finished status: summary, answer, and this turn's buttons.
-      const kept = [donePanel(s, turnSummary(s, 'Done'), extra), ...body];
+      const line = doneBlock(turnSummary(s, 'Done'), extra), kept = withDone(body, line);
       liveTurn.delete(key);
       // The answer's own order: with several questions, each row of buttons sits
       // under its question, not all together at the end.
-      const ordered = (msg.blocks ?? []).length ? [kept[0], ...msg.blocks] : [...kept, ...actions];
+      const ordered = (msg.blocks ?? []).length ? withDone(msg.blocks, line) : [...kept, ...actions];
       await app.client.chat.update({ channel: s.channel, ts: s.status_ts, text: msg.text, blocks: ordered });
       sessions.patch(s.key, STATUS_CLEAR);
       if (actions.length) await retireButtons(key, { ts: s.status_ts, text: msg.text, blocks: kept, full: ordered, question: asks(msg.blocks) });
@@ -1842,13 +1835,14 @@ async function updateStatusNow(s, state, activity) {
     const bootRows = boot?.steps?.length ? boot.steps.map((x, i, a) => (i < a.length - 1 ? `✓ ${cap(x.step)} · ${x.s}s` : `› ${cap(x.step)}`)) : null;
     const ready = state !== 'starting' && boot?.done && !s.boot_shown ? { boot_row: `✓ Got ready · ${boot.total}s`, boot_shown: true, boot_s: boot.total } : {};
     const bootRow = ready.boot_row ?? s.boot_row;
-    const body = rows ? [...(bootRow ? [bootRow] : []), ...live.lineRows(liveTurn.get(s.key)?.st, rows, Date.now(), false, thinkAt.has(s.key) ? live.lastThought(thought.get(s.key)) : '')]
+    const ship = state === 'wrapping' ? shipTitle(s.wrap_what) : null;
+    const body = rows ? [...(bootRow ? [bootRow] : []), ...live.lineRows(liveTurn.get(s.key)?.st, rows, Date.now(), !ship && thinkAt.has(s.key) ? live.lastThought(thought.get(s.key)) : '').filter((r) => !ship || !r.startsWith('   '))]
       : bootRows ?? log.map((t, i) => `${i === log.length - 1 ? '›' : '✓'} ${defuse(t)}`);
     const lt = liveTurn.get(s.key)?.st, now = Date.now();
-    const ship = state === 'wrapping' ? shipTitle(s.wrap_what) : null, noted = ship ? live.note(said.get(s.key)) : '';
+    const noted = ship ? live.note(said.get(s.key)) : '';
     const head = ship ?? (rows ? live.headline(lt, rows, { said: said.get(s.key), thinkMs: thinkAt.has(s.key) ? now - thinkAt.get(s.key) : 0 }) : null);
     const msg = statusMessage({ ...statusTitle(s, VERB[state] ?? 'Working', now - since, head, rows ? live.progress(lt) ?? (rows.step_n ? stepCount(rows.step_n) : null) : null), rows: noted && !rows?.cur_note ? body.map((r) => (r.startsWith('›') ? `${r} · ${noted}` : r)) : body,
-      id: `${s.key}-${s.status_opened_at ?? since}` });
+      lead: Boolean(rows && lt?.todos?.length && !ship) });
     // The headline, the rows and the state word: a change of any is news; the clock alone is not.
     const nl = msg.text.indexOf('\n'), box = `${state}\n${head ?? ''}\n${nl < 0 ? '' : msg.text.slice(nl + 1)}`, age = now - (s.edit_at ?? 0);
     const keep = { busy_since: since, last_act: doing, ...(rows ?? {}), ...ready };
@@ -1873,7 +1867,7 @@ async function updateStatusNow(s, state, activity) {
   steps.delete(s.key);
   if (s.status_ts) {
     const word = endWord(s, state), text = turnSummary(s, word ?? 'Done');
-    const close = () => edit({ text, blocks: [donePanel(s, text)] });
+    const close = () => edit({ text, blocks: [doneBlock(text)] });
     // A bare "Worked for 10s" tells nobody anything: the line goes. A failed delete still closes the live line.
     await (word ? close() : app.client.chat.delete({ channel: s.channel, ts: s.status_ts }).catch(close));
   }
@@ -2460,7 +2454,7 @@ async function showLost(key, ok) {
   const at = { channel: s.channel, ts: s.status_ts };
   // The warning is the plan's title, with the rows it had: a text-only edit keeps the old blocks, so nobody sees it.
   const rows = (s.status_text ?? '').split('\n').slice(1).filter(Boolean);
-  if (r.show === 'warn') await app.client.chat.update({ ...at, ...statusMessage({ title, rows, id: `${s.key}-${s.status_opened_at ?? s.busy_since}` }) }).catch(() => {});
+  if (r.show === 'warn') await app.client.chat.update({ ...at, ...statusMessage({ title, rows, lead: true }) }).catch(() => {});
 }
 
 async function mindLifetime(key, state) {
@@ -2872,21 +2866,19 @@ async function endTarget(key, url, state) {
 // The PR's card: its link message with the state line under it, edited when the line
 // changes. A session with no card (older, or one continued from another) gets one, once.
 async function updatePrCard(s, cur) {
-  const c = cards.prFromStatus(cur, { key: s.key, repo: s.repo, rounds: s.auto_rounds, roundsMax: reviewRounds(sessionTeam(s, fresh)) });
+  const head = s.pr_card_ts ? (s.pr_card_head ?? '') : '';
+  const c = cards.prFromStatus(cur, { head, repo: s.repo, rounds: s.auto_rounds, roundsMax: reviewRounds(sessionTeam(s, fresh)) });
   // The change key is the card itself: the old one-line text left out Jira and CI none or running.
   const line = c && JSON.stringify(c.blocks);
   if (!line || line === prView(fresh(s.key), s.repo)?.pr_card_text) return;
-  const head = s.pr_card_ts ? (s.pr_card_head ?? '') : '';
-  const msg = (blocks) => ({ text: head ? `${head}\n${c.text}` : c.text, blocks: [...(head ? [{ type: 'section', text: { type: 'mrkdwn', text: head } }] : []), ...blocks] });
-  // A workspace that refuses the card block (invalid_blocks) gets its plain fallback, once.
-  const send = (call) => call(msg(c.blocks)).catch((e) => (e?.data?.error === 'invalid_blocks' && c.fallback ? call(msg(c.fallback)) : Promise.reject(e)));
+  const msg = { text: head ? `${head}\n${c.text}` : c.text, blocks: c.blocks };
   const pp = (fields) => sessions.patch(s.key, prPatch(fresh(s.key), s.repo, fields));
   if (s.pr_card_ts) {
-    const ok = await send((m) => app.client.chat.update({ channel: s.channel, ts: s.pr_card_ts, ...m })).then(() => true, () => false);
+    const ok = await app.client.chat.update({ channel: s.channel, ts: s.pr_card_ts, ...msg }).then(() => true, () => false);
     if (ok) { pp({ pr_card_text: line }); return; }
   }
   // A new card: the card itself names a team stack's repo, so it needs no head.
-  const { ts } = await send((m) => app.client.chat.postMessage({ channel: s.channel, thread_ts: s.thread_ts, ...m }));
+  const { ts } = await app.client.chat.postMessage({ channel: s.channel, thread_ts: s.thread_ts, ...msg });
   pp({ pr_card_ts: ts, pr_card_head: '', pr_card_text: line });
 }
 // A PR note: plain text, or text with the owner's buttons. Their value carries the reviewer for Fix these.

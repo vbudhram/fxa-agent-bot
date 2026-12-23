@@ -63,10 +63,10 @@ test('treeRows: one row for each changed repo; PR buttons only where it ships a 
     { name: 'idle', slug: 'mozilla/idle', out: 'pr', changes: 0 },
   ]);
   assert.deepEqual(rows.map((r) => r.elements.map((b) => `${b.action_id}:${b.value}`)), [
-    ['diff:agent-1|mozilla/fxa', 'open_pr:agent-1|mozilla/fxa', 'push_branch:agent-1|mozilla/fxa'],
+    ['open_pr:agent-1|mozilla/fxa', 'diff:agent-1|mozilla/fxa'],
     ['diff:agent-1|mozilla/PyFxA'],
   ]);
-  assert.deepEqual(treeRows('k', [{ name: 'fxa', slug: 'mozilla/fxa', out: 'pr', changes: 1, pr: 'u' }])[0].elements.map((b) => b.text.text), ['Diff · fxa', 'Update PR · fxa']);
+  assert.deepEqual(treeRows('k', [{ name: 'fxa', slug: 'mozilla/fxa', out: 'pr', changes: 1, pr: 'u' }])[0].elements.map((b) => b.text.text), ['Update PR · fxa', 'Diff · fxa']);
   assert.equal(treeRows('k', [{ name: 'fxa', slug: 'mozilla/fxa', out: 'pr', changes: 1 }], { readOnly: true })[0].elements.length, 1);
 });
 
@@ -83,8 +83,8 @@ test('treeRows: 2 or more PRs get one Open N PRs, one Diff, and each repo\'s but
   assert.deepEqual([diff.text.text, diff.action_id, diff.value], ['Diff', 'diff', 'agent-1']);
   assert.equal(more.type, 'static_select');
   assert.deepEqual(more.options.map((o) => `${o.text.text}=${o.value}`), [
-    'Diff · fxa=diff agent-1|mozilla/fxa', 'Open PR · fxa=open_pr agent-1|mozilla/fxa', 'Push · fxa=push_branch agent-1|mozilla/fxa',
-    'Diff · ecosystem-platform=diff agent-1|mozilla/ecosystem-platform', 'Open PR · ecosystem-platform=open_pr agent-1|mozilla/ecosystem-platform',
+    'Open PR · fxa=open_pr agent-1|mozilla/fxa', 'Diff · fxa=diff agent-1|mozilla/fxa', 'Push · fxa=push_branch agent-1|mozilla/fxa',
+    'Open PR · ecosystem-platform=open_pr agent-1|mozilla/ecosystem-platform', 'Diff · ecosystem-platform=diff agent-1|mozilla/ecosystem-platform',
     'Push · ecosystem-platform=push_branch agent-1|mozilla/ecosystem-platform', 'Diff · pyfxa=diff agent-1|mozilla/PyFxA']);
   // The menu's values keep the "<key>|<slug>" of the old buttons after the action.
   assert.equal(valueRepo(more.options[1].value.split(' ')[1]), 'mozilla/fxa');
@@ -100,7 +100,7 @@ test('afterShip: one repo loses its own ship controls and Open N PRs; a ship of 
   const blocks = [{ type: 'markdown', text: 'Done.' }, ...row];
   const one = afterShip(blocks, 'mozilla/fxa');
   assert.deepEqual(one[1].elements.map((e) => e.action_id), ['diff', 'tree_more']);
-  assert.deepEqual(one[1].elements[1].options.map((o) => o.value), ['diff agent-1|mozilla/fxa', 'diff agent-1|mozilla/docs', 'open_pr agent-1|mozilla/docs', 'push_branch agent-1|mozilla/docs']);
+  assert.deepEqual(one[1].elements[1].options.map((o) => o.value), ['diff agent-1|mozilla/fxa', 'open_pr agent-1|mozilla/docs', 'diff agent-1|mozilla/docs', 'push_branch agent-1|mozilla/docs']);
   assert.deepEqual(afterShip(blocks, ['mozilla/fxa', 'mozilla/docs']), [blocks[0]]);
   assert.deepEqual(afterShip(blocks, undefined), [blocks[0]]);
   // The old per-repo rows: only that repo's Open PR and Push go.
