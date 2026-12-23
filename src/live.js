@@ -142,7 +142,7 @@ export function fullNote(said) {
   return out.length > 200 ? `${out.slice(0, 200).replace(/\s+\S*$/, '')}…` : out;
 }
 // The newest whole sentence of a thinking summary, for the line under the running row.
-export const lastThought = (t) => { const all = String(t ?? '').replace(/\*\*[^*]+\*\*/g, ' ').match(/[^.!?]+[.!?](?=\s)/g); return all ? fullNote(all.at(-1)) : ''; };
+export const lastThought = (t) => { const all = String(t ?? '').replace(/\*\*[^*]+\*\*/g, ' ').match(/\S.*?[.!?](?=\s|$)/gs); return all ? fullNote(all.at(-1)) : ''; };
 // The panel's title: thinking for a while, the agent's newest note while a todo list fills the rows, else the job. Never the running
 // row's own words, which the panel shows right below.
 const JOB = { search: 'Looking into it', read: 'Looking into it', edit: 'Making the change', verify: 'Checking the change', review: 'Reviewing the change' };

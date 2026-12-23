@@ -14,6 +14,10 @@ test('a step says what it does in words, never the raw command', () => {
     ['Running curl -H "Authorization: Bearer abc" https://example.com', ''],
     ['ToolSearch', ''],
   ]) assert.equal(doing(step), want, step);
+  // the controller cuts a step at 90 characters: half a name never shows
+  const cut = (t) => t.slice(0, 90);
+  assert.equal(doing(cut(`Running cd /workspace/packages/fxa-auth-server/lib; grep -rn ${'-i '.repeat(3)}"disabledAt\\|accountDisabledAndMore" .`)), 'Searching for "disabledAt"');
+  assert.equal(doing(cut('Running cd /workspace/packages/fxa-auth-server; cat lib/routes/account.ts lib/routes/utils/password.ts')), 'Reading account.ts');
   assert.equal(stage('Running sleep 30').kind, 'wait');
   assert.equal(stage('Running npx jest a').kind, 'verify');
 });

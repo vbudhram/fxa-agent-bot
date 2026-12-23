@@ -173,5 +173,7 @@ test("the agent's notes stay in the panel, each with its time, and what it does 
   assert.equal(fullNote('The `id` is signed. I check <it>. Then half a sent'), 'The id is signed. I check it');
   assert.equal(lastThought('**Plan** First I read. Then I compare both. Now'), 'Then I compare both');
   assert.equal(lastThought('Half a sent'), '');
+  assert.equal(lastThought('I read. I check account-state.service'), 'I read');
+  assert.equal(lastThought('I check whether account-state.service also revokes tokens.'), 'I check whether account-state.service also revokes tokens');
   assert.equal(fullNote(`I use fxl_${'a1'.repeat(10)} here.`), 'I use fxl[masked] here');
 });

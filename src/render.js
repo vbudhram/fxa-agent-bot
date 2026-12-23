@@ -479,7 +479,8 @@ function searched(cmd) {
   return listed(words.slice(0, 3).map((w) => `"${w}"`));
 }
 export function doing(step) {
-  const t = String(step ?? '').replace(/^↳ /, '');
+  // The controller cuts a step at 90 characters: its last word can be half a name, so it goes.
+  const t = String(step ?? '').replace(/^(.{89,})$/s, (x) => x.replace(/(\s|\\?\|)[^\s|]*$/, '')).replace(/^↳ /, '');
   const mcp = t.match(/^mcp__.*?__([a-z-]+)__/i)?.[1];
   if (mcp) return `Checking ${mcp.charAt(0).toUpperCase()}${mcp.slice(1)}`;
   if (t.startsWith('Delegating')) { const d = phase(t).detail.replace(/^[\w-]+: /, ''); return d ? `Subagent: ${d}` : ''; }
