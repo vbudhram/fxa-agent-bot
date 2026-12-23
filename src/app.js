@@ -2795,7 +2795,7 @@ async function followPrs() {
       const ciByRound = Boolean(s.pr_pushed_at && !s.pr_ended && cur.state === 'OPEN' && cur.links?.length);
       const endByStop = !s.repo && ['active', 'pr_open'].includes(s.state) && sessions.get(s.channel, s.thread_ts)?.key === s.key;
       // A new message only where a person must act: a button (fix, rebase, mark ready) or the
-      // day-old review reminder. The rest (CI, approvals, merge) is edited into the PR's card.
+      // day-old review reminder. The rest (CI, approvals) is edited into the PR's card; the merge is posted below.
       for (let item of [...prChanges(s.pr_seen, cur, { ciByRound, endByStop, jiraOffer: process.env.JIRA_OFFER === '1', project: teamProject(sessionTeam(s, fresh)) }).filter((x) => typeof x !== 'string'), ...(nudge ? [nudge] : [])]) {
         // A person's review: its comments in the note. None read (gh failed): the short note.
         if (item.login) {
@@ -2814,7 +2814,15 @@ async function followPrs() {
       const prev = s.pr_seen;
       pp({ pr_seen: cur, pr_follow_since: since, ci_pass_at: ciPassAt, ...(nudge ? { nudged_at: ciPassAt } : {}),
         ...(['MERGED', 'CLOSED'].includes(cur.state) ? { pr_follow_done: true, pr_ended: cur.state, end_pending: true } : {}) });
-      if (['MERGED', 'CLOSED'].includes(cur.state) && await endIfPrDone(fresh(s.key))) continue; // in this pass, not the next one 30 s on
+      if (['MERGED', 'CLOSED'].includes(cur.state)) {
+        if (await endIfPrDone(fresh(s.key))) continue; // in this pass, not the next one 30 s on
+        // No end card comes for a stack's repo, or for a session that already paused or stopped: say it here.
+        const now = fresh(s.key);
+        if (s.repo || (now && ![...LIVE, 'pr_open'].includes(now.state))) {
+          pp({ end_pending: false });
+          if (!now?.muted) await postPrNote(s, `${s.repo ? `\`${s.repo}\`: ` : ''}${prEndedNote(cur)}`).catch((e) => lost(s, e, 'follow'));
+        }
+      }
       if (cur.state === 'OPEN') await autoRound(prView(fresh(s.key), s.repo), prev, cur).catch((e) => console.error('auto round', s.key, e.message));
     }
     // A thread's other targets: only their merge or close is news, read at the slower pace.

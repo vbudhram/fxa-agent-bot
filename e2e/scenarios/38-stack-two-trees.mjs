@@ -16,7 +16,7 @@ export default {
     { A: { tap: 'Open PR · fxa' }, only: { ship: ['tap'] }, expect: { ctl: { cmd: 'finish', match: /--repo","mozilla\/fxa"/, n: 1 } } },
     { A: '!pr fxa', only: { ship: ['command'] }, expect: { ctl: { cmd: 'finish', match: /--repo","mozilla\/fxa"/, n: 1 } } },
     { advance: 'finish', wait: { text: /mozilla\/fxa\/pull\/999999/ } },
-    { advance: 1, wait: { text: /Merged/ }, expect: { noCtl: 'stop' } },
+    { advance: 1, wait: { text: /The PR merged\. 🎉/ }, expect: { noCtl: 'stop', postCount: { match: /`mozilla\/fxa`: The PR merged\. 🎉/, n: 1 } } },
     { A: { tap: 'Diff · pyfxa' }, expect: { ctl: { cmd: 'diff', match: /--repo","mozilla\/PyFxA"/, n: 2 }, calls: { method: 'files.uploadV2', match: /"PyFxA\.diff"/, n: 2 }, noCtl: 'stop' } },
     // !status: one row for each repo, with its PR or diff and its changes.
     { A: '!status', wait: { text: /^(?=[\s\S]*`pyfxa` · ships as a diff · 1 file changed)(?=[\s\S]*`fxa` · PR \S*#999999\S* · merged)/ } },
