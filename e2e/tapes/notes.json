@@ -1,0 +1,45 @@
+{
+ "sessions": [
+  {
+   "turns": [
+    {
+     "steps": [
+      "Running for i in $(seq 1 55); do [ -e /run/fxa-profile/ready ] || sleep 5; done",
+      {
+       "type": "text_start"
+      },
+      {
+       "type": "text",
+       "text": "I'll trace how the token server issues its tokens."
+      },
+      "Running cd /home/agent/syncstorage; cat syncserver/src/web/auth.rs | sed -n 1,330p",
+      {
+       "type": "text_start"
+      },
+      {
+       "type": "text",
+       "text": "The signed id is almost a bearer token, so I'm checking the signature."
+      },
+      "Running cd ~/firefox; grep -n -i \"hawk\\|bearer\" services/sync",
+      {
+       "type": "thinking"
+      },
+      {
+       "type": "think",
+       "text": "The signature covers the port. Then I compare "
+      },
+      {
+       "type": "think",
+       "text": "the two schemes. Next"
+      }
+     ],
+     "diff": [],
+     "end": {
+      "status": "ready",
+      "text": "Here is what it takes."
+     }
+    }
+   ]
+  }
+ ]
+}

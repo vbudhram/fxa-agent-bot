@@ -1,7 +1,7 @@
 // The live status of one turn, built from the watch's events: the agent's todo
 // list, the files it edited, its subagents, and test, lint and type-check
 // counts. Pure functions; app.js sends what they return. Nothing here is saved.
-import { defuse, stage, STAGES } from './render.js';
+import { defuse, doing, maskSecrets, stage, stepFiles, STAGES } from './render.js';
 
 export const MAX_ROWS = 40; // Slack keeps 50 rows per message and drops the rest silently
 
@@ -74,56 +74,83 @@ export function summary(st) {
 // The status's stage rows, not raw commands: one row per stage, in first-seen order, with its time
 // and files. rows: {rows_done: [{kind, ms, files}], cur_kind, cur_label, cur_count, cur_since} as the last update left them.
 export const clock = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return t < 60 ? `${t}s` : `${Math.floor(t / 60)}m`; };
-const PAST = { search: 'Searched the code', read: 'Read files', edit: 'Edited files', verify: 'Ran checks', review: 'Reviewed' };
+const PAST = { search: 'Searched the code', read: 'Read files', edit: 'Edited files', verify: 'Ran checks', review: 'Reviewed', wait: 'Waited' };
 const FILES_KEPT = 50;
-const fileOf = (step) => String(step).match(/^(?:Reading|Editing) `?([^\s`:]+)`?$/)?.[1].split('/').pop();
 const filesText = (files = []) => (files.length ? ` · ${files.slice(0, 2).join(', ')}${files.length > 2 ? ` and ${files.length - 2} more` : ''}` : '');
+// A step, or {note}: a sentence the agent wrote before its next step. A note closes the rows before it: they become
+// one 'past' row, the earlier note or each stage that ran before the first one.
+const pastText = (r) => `${PAST[r.kind] ?? 'Explored the code'}${filesText(r.files?.map(defuse))}`;
 export function advanceRows(rows, news, now = Date.now()) {
-  let { rows_done: done = [], cur_kind: kind = null, cur_label: label = null, cur_count: count = 0, cur_since: since = now } = rows ?? {};
+  let { rows_done: done = [], cur_kind: kind = null, cur_label: label = null, cur_count: count = 0, cur_since: since = now, cur_act: act = null, cur_note: said = null, note_since: noteAt = null } = rows ?? {};
   done = (done ?? []).filter((r) => r?.kind); // a record from before this layout held strings
   const change = (k, fn) => { done = done.some((r) => r.kind === k) ? done.map((r) => (r.kind === k ? fn(r) : r)) : [...done, fn({ kind: k, ms: 0, files: [] })]; };
   for (const step of news) {
+    if (step?.note) {
+      if (step.note === said) continue;
+      if (count) change(kind, (r) => ({ ...r, ms: r.ms + now - since }));
+      done = said ? [...done.filter((r) => r.kind === 'past'), { kind: 'past', text: said, ms: now - (noteAt ?? now) }]
+        : done.map((r) => (r.kind === 'past' ? r : { kind: 'past', text: pastText(r), ms: r.ms }));
+      said = step.note; noteAt = now; kind = null; label = null; count = 0; act = null; since = now;
+      continue;
+    }
     const st = stage(step) ?? (kind ? { kind, label } : { kind: 'search', label: STAGES.search });
     if (st.kind !== kind) {
       if (count) change(kind, (r) => ({ ...r, ms: r.ms + now - since }));
       kind = st.kind; label = st.label; count = 1; since = now;
     } else count += 1;
-    const file = fileOf(step);
-    change(kind, (r) => { const files = r.files ?? []; return !file || files.includes(file) || files.length >= FILES_KEPT ? r : { ...r, files: [...files, file] }; });
+    act = doing(step);
+    const seen = /^(Reading|Editing) /.test(act) ? stepFiles(act.replace(/,| and /g, ' ')) : [];
+    change(kind, (r) => ({ ...r, files: [...new Set([...(r.files ?? []), ...seen])].slice(0, FILES_KEPT) }));
   }
-  return { rows_done: done, cur_kind: kind, cur_label: label, cur_count: count, cur_since: since };
+  return { rows_done: done, cur_kind: kind, cur_label: label, cur_count: count, cur_since: since, cur_act: act, cur_note: said, note_since: noteAt };
 }
 // The panel's body: the todos when there are any, else the stage rows, the running one marked ›.
 // The running row shows whole minutes only, so the clock alone never changes the rows.
 // over: the turn ended, so no row runs.
-export function lineRows(st, rows, now = Date.now(), over = false) {
-  const todos = todoRows(st ?? start());
-  if (todos.length) { const cur = over ? null : currentRow(todos); return todos.map((r) => `${r.status === 'complete' ? '✓' : r.id === cur ? '›' : '○'} ${r.title}`); }
+// thought: the newest sentence of the agent's thinking, while it thinks.
+const NOW = '   '; // the line under the running row: what happens this second
+export function lineRows(st, rows, now = Date.now(), over = false, thought = '') {
+  const todos = todoRows(st ?? start()), act = over ? '' : thought ? `Thinking: ${thought}` : rows?.cur_act ? defuse(rows.cur_act) : '';
+  if (todos.length) { const cur = over ? null : currentRow(todos); return todos.flatMap((r) => [`${r.status === 'complete' ? '✓' : r.id === cur ? '›' : '○'} ${r.title}`, ...(r.id === cur && act ? [NOW + act] : [])]); }
+  const past = (rows?.rows_done ?? []).filter((r) => r?.kind === 'past').map((r) => `✓ ${r.text}${r.ms >= 1000 ? ` · ${clock(r.ms)}` : ''}`);
+  if (rows?.cur_note) { const ms = now - (rows.note_since ?? now);
+    return [...past, `${over ? '✓' : '›'} ${rows.cur_note}${ms >= (over ? 1000 : 60_000) ? ` · ${clock(ms)}` : ''}`, ...(act ? [NOW + act] : [])]; }
   const all = (rows?.rows_done ?? []).filter((r) => r?.kind), running = rows?.cur_count ? rows.cur_kind : null;
   if (running && !all.some((r) => r.kind === running)) all.push({ kind: running, ms: 0 });
-  return all.map((r) => {
+  return all.flatMap((r) => {
     const live = r.kind === running, ms = r.ms + (live ? now - (rows.cur_since ?? now) : 0), run = live && !over;
-    return `${run ? `› ${defuse(rows.cur_label)}` : `✓ ${PAST[r.kind] ?? 'Explored the code'}`}${ms >= (run ? 60_000 : 1000) ? ` · ${clock(ms)}` : ''}${filesText(r.files?.map(defuse))}`;
+    const time = ms >= (run ? 60_000 : 1000) ? ` · ${clock(ms)}` : '';
+    return run ? [`› ${defuse(rows.cur_label)}${time}`, ...(act ? [NOW + act] : [])] : [`✓ ${PAST[r.kind] ?? 'Explored the code'}${time}${filesText(r.files?.map(defuse))}`];
   });
 }
 // The agent's latest note for the status title: the first whole sentence of its newest text block.
+// Masked first: without its underscore a token no longer matches maskSecrets.
+const bare = (said) => maskSecrets(said ?? '', '[masked]').replace(/[*_`#<>&]/g, '').replace(/\s+/g, ' ').trim();
 export function note(said) {
   // No < > &: the plan title is plain text, so an escaped &lt; would show as it is.
-  const t = String(said ?? '').replace(/[*_`#<>&]/g, '').replace(/\s+/g, ' ').trim();
-  const m = t.match(/^(.+?[.!?])(\s|$)/);
+  const m = bare(said).match(/^(.+?[.!?])(\s|$)/);
   if (!m) return '';
   const s = defuse(m[1]).replace(/\.$/, '');
   return s.length > 70 ? `${s.slice(0, 70).replace(/\s+\S*$/, '')}…` : s;
 }
-// The panel's title: thinking for a while, the agent's recent note, else the job. Never the running
+// The whole note for its own row: its sentences up to 160 characters. The rows are plain text.
+export function fullNote(said) {
+  if (!note(said)) return '';
+  let out = '';
+  for (const s of bare(said).match(/.+?[.!?](?=\s|$)/g) ?? []) { if (out && (out + s).length > 160) break; out += s; }
+  out = defuse(out.trim()).replace(/\.$/, '');
+  return out.length > 200 ? `${out.slice(0, 200).replace(/\s+\S*$/, '')}…` : out;
+}
+// The newest whole sentence of a thinking summary, for the line under the running row.
+export const lastThought = (t) => { const all = String(t ?? '').replace(/\*\*[^*]+\*\*/g, ' ').match(/[^.!?]+[.!?](?=\s)/g); return all ? fullNote(all.at(-1)) : ''; };
+// The panel's title: thinking for a while, the agent's newest note while a todo list fills the rows, else the job. Never the running
 // row's own words, which the panel shows right below.
 const JOB = { search: 'Looking into it', read: 'Looking into it', edit: 'Making the change', verify: 'Checking the change', review: 'Reviewing the change' };
-export const NOTE_MS = 180_000, THINK_MS = 20_000;
-export function headline(st, rows, { said = '', saidAgoMs = Infinity, thinkMs = 0 } = {}) {
+export const THINK_MS = 20_000;
+export function headline(st, rows, { said = '', thinkMs = 0 } = {}) {
   if (thinkMs >= THINK_MS) return 'Thinking';
-  const n = saidAgoMs < NOTE_MS ? note(said) : '';
+  const todos = st?.todos ?? [], n = todos.length ? note(said) || note(`${rows?.cur_note ?? ''}.`) : '';
   if (n) return n;
-  const todos = st?.todos ?? [];
   if (todos.length && todos.every((t) => t.status === 'completed')) return 'Finishing up';
   return rows?.cur_count ? JOB[rows.cur_kind] ?? 'Working' : null;
 }

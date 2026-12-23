@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { start, reduce, todoRows, currentRow, facts, summary, advanceRows, lineRows, progress, note, headline, clock, NOTE_MS, THINK_MS, lostContact, LOST_MS, GIVE_UP_MS, MAX_ROWS, lastNote } from '../src/live.js';
+import { start, reduce, todoRows, currentRow, facts, summary, advanceRows, lineRows, progress, note, headline, clock, fullNote, lastThought, THINK_MS, lostContact, LOST_MS, GIVE_UP_MS, MAX_ROWS, lastNote } from '../src/live.js';
 
 const feed = (evs) => evs.reduce(reduce, start());
 const todos = (...s) => ({ type: 'todos', items: s.map(([content, status, active]) => ({ content, status, active })) });
@@ -91,19 +91,20 @@ test('the panel shows one row per stage with its time and files, in the order th
   r = advanceRows(r, ['Editing a.ts'], t + 70_000);
   r = advanceRows(r, ['Running npx jest a'], t + 95_000);
   r = advanceRows(r, ['Reading b.ts'], t + 125_000);
-  assert.deepEqual(lineRows(start(), r, t + 130_000), ['› Reading files · a.ts, b.ts', '✓ Searched the code · 1m', '✓ Edited files · 25s · a.ts', '✓ Ran checks · 30s']);
+  assert.deepEqual(lineRows(start(), r, t + 130_000), ['› Reading files', '   Reading b.ts', '✓ Searched the code · 1m', '✓ Edited files · 25s · a.ts', '✓ Ran checks · 30s']);
   // once the turn is over no row runs
   assert.deepEqual(lineRows(start(), r, t + 130_000, true)[0], '✓ Read files · 5s · a.ts, b.ts');
-  // a file counts once; past two, the rest is a number; a command never shows
+  // a file counts once; past two, the rest is a number; a command shows only its file
   const many = advanceRows({}, ['Reading `a.ts`', 'Reading b.ts', 'Reading a.ts', 'Reading c.ts', 'Reading d.ts', 'Running cat secret.txt'], t);
-  assert.deepEqual(lineRows(start(), many, t), ['› Reading files · a.ts, b.ts and 2 more']);
+  assert.deepEqual(lineRows(start(), many, t), ['› Reading files', '   Reading secret.txt']);
+  assert.deepEqual(lineRows(start(), many, t, true), ['✓ Read files · a.ts, b.ts and 3 more']);
   // under a minute the running row has no time, so the clock alone never changes the rows
   assert.deepEqual(lineRows(start(), advanceRows({}, ['Running node x.js'], t), t + 59_000), ['› Searching the code']);
   // records from before this layout still render
   assert.deepEqual(lineRows(start(), { rows_done: ['Exploring the code · 5 steps'], cur_kind: 'verify', cur_label: 'Verifying', cur_count: 1, cur_since: t }, t), ['› Verifying']);
   assert.deepEqual(lineRows(start(), { rows_done: [{ kind: 'explore', ms: 5000 }] }, t), ['✓ Explored the code · 5s']);
   const todos = reduce(start(), { type: 'todos', items: [{ content: 'a', status: 'completed' }, { content: 'b', status: 'in_progress' }, { content: 'c', status: 'pending' }] });
-  assert.deepEqual(lineRows(todos, r), ['✓ a', '› b', '○ c']);
+  assert.deepEqual(lineRows(todos, r), ['✓ a', '› b', '   Reading b.ts', '○ c']);
   assert.deepEqual(lineRows(todos, r, t, true), ['✓ a', '○ b', '○ c']);
   assert.equal(progress(todos), 'step 2 of 3');
   assert.equal(progress(start()), null);
@@ -115,12 +116,13 @@ test('the title says what the agent does: thinking, its recent note, else the jo
   assert.equal(note('Still writing this sent'), '');
   assert.equal(note('Each <li> has py-2 & no test.'), 'Each li has py-2 no test');
   assert.ok(note(`${'word '.repeat(40)}end.`).length <= 71);
-  assert.equal(headline(start(), rows, { said: 'Running the unit tests.', saidAgoMs: 1000 }), 'Running the unit tests');
-  assert.equal(headline(start(), rows, { said: 'Running the unit tests.', saidAgoMs: NOTE_MS }), 'Checking the change');
-  assert.equal(headline(start(), rows, { said: 'Running the unit tests.', saidAgoMs: 1000, thinkMs: THINK_MS }), 'Thinking');
+  // with no todo list the note has its own row, so the title keeps the job
+  assert.equal(headline(start(), rows, { said: 'Running the unit tests.' }), 'Checking the change');
+  assert.equal(headline(start(), rows, { said: 'Running the unit tests.', thinkMs: THINK_MS }), 'Thinking');
   assert.equal(headline(start(), rows, { thinkMs: THINK_MS - 1 }), 'Checking the change');
   const todos = reduce(start(), { type: 'todos', items: [{ content: 'a', status: 'completed' }, { content: 'b', status: 'in_progress', active: 'Doing b' }] });
   assert.equal(headline(todos, rows), 'Checking the change');
+  assert.equal(headline(todos, rows, { said: 'Running the unit tests.' }), 'Running the unit tests');
   assert.equal(headline(reduce(start(), { type: 'todos', items: [{ content: 'a', status: 'completed' }] }), rows), 'Finishing up');
   assert.equal(headline(start(), {}), null);
   assert.equal(clock(59_400), '59s'); assert.equal(clock(195_000), '3m');
@@ -154,4 +156,22 @@ test('the last note is the last sentence of what the agent said', () => {
   assert.equal(lastNote('The spec passes now. The Storybook build takes about 3 to 6 minutes.'), 'The Storybook build takes about 3 to 6 minutes.');
   assert.equal(lastNote(''), '');
   assert.equal(lastNote(undefined), '');
+});
+
+test("the agent's notes stay in the panel, each with its time, and what it does now shows under the newest", () => {
+  const t = 1_000_000;
+  let r = advanceRows({}, ['Running for i in $(seq 1 55); do [ -e /run/fxa-profile/ready ] || sleep 5; done'], t);
+  assert.deepEqual(lineRows(start(), r, t), ['› Waiting', '   Waiting for the stack to finish setting up']);
+  r = advanceRows(r, [{ note: 'I trace the tokens' }, 'Running cd /w; cat src/web/auth.rs | sed -n 1,330p'], t + 60_000);
+  assert.deepEqual(lineRows(start(), r, t + 60_000), ['✓ Waited · 1m', '› I trace the tokens', '   Reading auth.rs']);
+  // the same note again opens no row; the next one closes it
+  r = advanceRows(r, [{ note: 'I trace the tokens' }, 'Running make'], t + 90_000);
+  r = advanceRows(r, [{ note: 'I check the signature' }, 'Running grep -rn "hawk\\|bearer" src'], t + 180_000);
+  assert.deepEqual(lineRows(start(), r, t + 180_000), ['✓ Waited · 1m', '✓ I trace the tokens · 2m', '› I check the signature', '   Searching for "hawk" and "bearer"']);
+  assert.deepEqual(lineRows(start(), r, t + 180_000, false, 'The id is signed').at(-1), '   Thinking: The id is signed');
+  assert.deepEqual(lineRows(start(), r, t + 185_000, true), ['✓ Waited · 1m', '✓ I trace the tokens · 2m', '✓ I check the signature · 5s']);
+  assert.equal(fullNote('The `id` is signed. I check <it>. Then half a sent'), 'The id is signed. I check it');
+  assert.equal(lastThought('**Plan** First I read. Then I compare both. Now'), 'Then I compare both');
+  assert.equal(lastThought('Half a sent'), '');
+  assert.equal(fullNote(`I use fxl_${'a1'.repeat(10)} here.`), 'I use fxl[masked] here');
 });

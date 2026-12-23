@@ -1599,7 +1599,7 @@ const readyWord = (s) => (s?.resume_from ? 'Picking up where we left off' : 'Get
 async function startStatusNow(s, verb) {
   const cur = fresh(s.key);
   if (!cur || cur.status_ts || cur.muted) return;
-  steps.delete(s.key); unsent.delete(s.key); stepAt.delete(s.key); said.delete(s.key); saidAt.delete(s.key); thinkAt.delete(s.key);
+  steps.delete(s.key); unsent.delete(s.key); stepAt.delete(s.key); said.delete(s.key); thinkAt.delete(s.key);
   liveTurn.set(s.key, newLive());
   const asker_name = await askerName(cur);
   const msg = statusMessage(statusTitle({ ...cur, asker_name }, verb, 0, cur.state === 'wrapping' ? shipTitle(cur.wrap_what) : null));
@@ -1609,7 +1609,7 @@ async function startStatusNow(s, verb) {
   const status_ts = ts ?? (await app.client.chat.postMessage({ channel: s.channel, thread_ts: s.thread_ts, ...msg })).ts;
   sessions.patch(cur.key, { status_ts, queue_ts: null, round_note_ts: null, status_text: msg.text, status_box: `${cur.state}\n`, asker_name, edit_at: Date.now(), busy_since: Date.now(), status_opened_at: Date.now(), last_act: null,
     step_n: 0, rows_done: null, cur_kind: null, cur_count: 0, cur_label: null, cur_since: null });
-  said.delete(cur.key); saidAt.delete(cur.key); thinkAt.delete(cur.key); // the last turn's reply is not this turn's note
+  said.delete(cur.key); thinkAt.delete(cur.key); // the last turn's reply is not this turn's note
   if (cur.state === 'active') ensureWatch(s.key);
 }
 const secs = (ms) => { const t = Math.round(ms / 1000); return t < 60 ? `${t}s` : `${Math.floor(t / 60)}m ${t % 60}s`; };
@@ -1659,7 +1659,7 @@ const MOVE_MS = Number(process.env.STATUS_MOVE_MS) || 60_000; // a status moves 
 // The status is an edited message that everyone in the thread sees: a native stream shows its steps to one person only.
 const unsent = new Map(); // key → steps not yet shown in the status
 // status_kind: a field old records may hold ('stream' or 'line'); nothing reads it, and a clear drops it.
-const STATUS_CLEAR = { status_ts: null, status_kind: null, busy_since: null, last_act: null, last_detail: null, last_step: null, step_n: null, task_n: null, cur_kind: null, cur_count: null, cur_label: null, cur_since: null, cur_lines: null, title_at: null, rows_done: null, interrupted: null, wrap_done: null, wrap_by: null, boot_row: null, status_below: null, moved_at: null };
+const STATUS_CLEAR = { status_ts: null, status_kind: null, busy_since: null, last_act: null, last_detail: null, last_step: null, step_n: null, task_n: null, cur_kind: null, cur_count: null, cur_label: null, cur_since: null, cur_act: null, cur_note: null, note_since: null, cur_lines: null, title_at: null, rows_done: null, interrupted: null, wrap_done: null, wrap_by: null, boot_row: null, status_below: null, moved_at: null };
 // The finished turn's panel, folded: every work row, ticked. A step that came after the last edit counts too.
 const donePanel = (s, summary, extra) => {
   const r = live.advanceRows(s, unsent.get(s.key) ?? []), rows = [...(s.boot_row ? [s.boot_row] : []), ...live.lineRows(liveTurn.get(s.key)?.st, r, Date.now(), true)];
@@ -1760,10 +1760,11 @@ const liveOf = (key) => { if (!liveTurn.has(key)) liveTurn.set(key, newLive()); 
 function ensureWatch(key) {
   if (watchers.has(key)) return;
   const w = ctl.watch(key, (ev) => {
-    if (ev.type === 'step') { pushStep(key, ev.text); unsent.set(key, [...(unsent.get(key) ?? []), ev.text]); liveEdit(key);
+    if (ev.type === 'step') { const n = live.fullNote(said.get(key)); pushStep(key, ev.text); unsent.set(key, [...(unsent.get(key) ?? []), ...(n ? [{ note: n }] : []), ev.text]); liveEdit(key);
       if (!fresh(key)?.routine && mediaDue(mediaAt.get(key), Date.now())) { mediaAt.set(key, Date.now()); deliverMedia(key, true); } }
     if (ev.type === 'result') { resultAt.set(key, Date.now()); setTimeout(() => pollOne(key), 300); }
-    if (ev.type === 'thinking') thinkAt.set(key, Date.now());
+    if (ev.type === 'thinking') { thinkAt.set(key, Date.now()); thought.delete(key); }
+    if (ev.type === 'think') { thought.set(key, ((thought.get(key) ?? '') + ev.text).slice(-600)); liveEdit(key); }
     if (ev.type === 'text_start') saidText(key, null);
     if (ev.type === 'text') saidText(key, ev.text);
     // edited_at: work not yet pushed (autoRound). round_lines: a review round's size (roundOutcome).
@@ -1781,7 +1782,7 @@ function ensureWatch(key) {
 function stopWatch(key) { watchers.get(key)?.stop(); watchers.delete(key); }
 
 const said = new Map(), stepAt = new Map(); // key → the latest text block; when the last step started
-const saidAt = new Map(), thinkAt = new Map(); // key → when that block started; when a thinking block started, until the next step or text
+const thinkAt = new Map(), thought = new Map(); // key → when a thinking block started, and its summary so far, until the next step or text
 // The answer to a status question while a turn runs.
 function statusNow(key) {
   const s = fresh(key), log = steps.get(key) ?? [];
@@ -1790,7 +1791,7 @@ function statusNow(key) {
 }
 // The agent's latest text block, for the status reply.
 function saidText(key, text) {
-  if (text === null) { said.set(key, ''); saidAt.set(key, Date.now()); thinkAt.delete(key); return; }
+  if (text === null) { said.set(key, ''); thinkAt.delete(key); return; }
   said.set(key, ((said.get(key) ?? '') + text).slice(-600));
   liveEdit(key);
 }
@@ -1834,19 +1835,19 @@ async function updateStatusNow(s, state, activity) {
     // and the agent's todos take over once it keeps a list.
     const news = state === 'starting' ? [] : unsent.get(s.key) ?? [];
     unsent.delete(s.key);
-    const rows = state === 'starting' ? null : { ...live.advanceRows(s, news), step_n: (s.step_n ?? 0) + news.length };
+    const rows = state === 'starting' ? null : { ...live.advanceRows(s, news), step_n: (s.step_n ?? 0) + news.filter((x) => typeof x === 'string').length };
     // Setup lists its boot steps with their times; once it is over it is one ticked row at the top of the turn.
     const boot = activity.boot, cap = (t) => defuse(t.charAt(0).toUpperCase() + t.slice(1));
     if (state === 'starting' && boot?.unnamed?.s >= UNNAMED_S) alarm('boot_step_unnamed', s.key, boot.unnamed.line, `setup waits on a step that the thread does not name: ${boot.unnamed.line}`);
     const bootRows = boot?.steps?.length ? boot.steps.map((x, i, a) => (i < a.length - 1 ? `✓ ${cap(x.step)} · ${x.s}s` : `› ${cap(x.step)}`)) : null;
     const ready = state !== 'starting' && boot?.done && !s.boot_shown ? { boot_row: `✓ Got ready · ${boot.total}s`, boot_shown: true, boot_s: boot.total } : {};
     const bootRow = ready.boot_row ?? s.boot_row;
-    const body = rows ? [...(bootRow ? [bootRow] : []), ...live.lineRows(liveTurn.get(s.key)?.st, rows)]
+    const body = rows ? [...(bootRow ? [bootRow] : []), ...live.lineRows(liveTurn.get(s.key)?.st, rows, Date.now(), false, thinkAt.has(s.key) ? live.lastThought(thought.get(s.key)) : '')]
       : bootRows ?? log.map((t, i) => `${i === log.length - 1 ? '›' : '✓'} ${defuse(t)}`);
     const lt = liveTurn.get(s.key)?.st, now = Date.now();
     const ship = state === 'wrapping' ? shipTitle(s.wrap_what) : null, noted = ship ? live.note(said.get(s.key)) : '';
-    const head = ship ?? (rows ? live.headline(lt, rows, { said: said.get(s.key), saidAgoMs: now - (saidAt.get(s.key) ?? now), thinkMs: thinkAt.has(s.key) ? now - thinkAt.get(s.key) : 0 }) : null);
-    const msg = statusMessage({ ...statusTitle(s, VERB[state] ?? 'Working', now - since, head, rows ? live.progress(lt) ?? (rows.step_n ? stepCount(rows.step_n) : null) : null), rows: noted ? body.map((r) => (r.startsWith('›') ? `${r} · ${noted}` : r)) : body,
+    const head = ship ?? (rows ? live.headline(lt, rows, { said: said.get(s.key), thinkMs: thinkAt.has(s.key) ? now - thinkAt.get(s.key) : 0 }) : null);
+    const msg = statusMessage({ ...statusTitle(s, VERB[state] ?? 'Working', now - since, head, rows ? live.progress(lt) ?? (rows.step_n ? stepCount(rows.step_n) : null) : null), rows: noted && !rows?.cur_note ? body.map((r) => (r.startsWith('›') ? `${r} · ${noted}` : r)) : body,
       id: `${s.key}-${s.status_opened_at ?? since}` });
     // The headline, the rows and the state word: a change of any is news; the clock alone is not.
     const nl = msg.text.indexOf('\n'), box = `${state}\n${head ?? ''}\n${nl < 0 ? '' : msg.text.slice(nl + 1)}`, age = now - (s.edit_at ?? 0);

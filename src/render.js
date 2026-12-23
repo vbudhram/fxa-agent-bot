@@ -467,14 +467,46 @@ export function phase(step) {
   return { kind: 'shell', label: 'Running commands', detail: cmd };
 }
 
+// What a step does now, in words, for the live panel: "Reading auth.rs", 'Searching for "hawk"'. '' when it says nothing.
+// Never the raw command. A step holds only the first 90 characters of its command.
+const WAITS = /^(for|while|until)\b.*(\/fxa-profile\/|profile-boot|\bsleep\b)|^sleep \d|^tail .*profile-boot/;
+const segments = (t) => t.replace(/^↳ /, '').replace(/^Running /, '').split(/\s*(?:;|&&)\s*/).map((x) => x.trim()).filter((x) => x && !/^(cd|export|set|echo)\b|^\w+=/.test(x));
+const listed = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] ?? '');
+export const stepFiles = (t) => [...new Set([...String(t).split('|')[0].matchAll(/(?:^|[\s/`])([\w-][\w.-]*\.[a-z]\w{0,7})(?=[\s`:]|$)/gi)].map((m) => m[1]))].slice(0, 3);
+function searched(cmd) {
+  const m = cmd.match(/\b(?:e?grep|rg|ag)\b((?:\s+-[\w-]+(?:=\S+)?)*)\s+(?:"([^"]*)"?|'([^']*)'?|(\S+))/);
+  const words = (m?.[2] ?? m?.[3] ?? m?.[4] ?? '').split(/\\?\|/).filter((w) => !/\[/.test(w)).map((w) => w.replace(/\\[bsw]/g, '').replace(/[\\^$()[\]*+?]/g, '').trim()).filter((w) => w.length > 1 && w.length <= 40);
+  return listed(words.slice(0, 3).map((w) => `"${w}"`));
+}
+export function doing(step) {
+  const t = String(step ?? '').replace(/^↳ /, '');
+  const mcp = t.match(/^mcp__.*?__([a-z-]+)__/i)?.[1];
+  if (mcp) return `Checking ${mcp.charAt(0).toUpperCase()}${mcp.slice(1)}`;
+  if (t.startsWith('Delegating')) { const d = phase(t).detail.replace(/^[\w-]+: /, ''); return d ? `Subagent: ${d}` : ''; }
+  if (/^(Reading|Editing) (?!with a script)/.test(t)) { const f = stepFiles(t.replace(/^\w+ /, '')); return f.length ? `${t.split(' ')[0]} ${listed(f)}` : ''; }
+  if (t.startsWith('Searching for ') || t === 'Updating the plan') return t;
+  if (!t.startsWith('Running ')) return '';
+  const whole = t.slice(8);
+  if (WAITS.test(whole)) return /fxa-profile|profile-boot/.test(whole) ? 'Waiting for the stack to finish setting up' : 'Waiting for a command to finish';
+  for (const cmd of segments(t)) {
+    const { kind, label } = phase(`Running ${cmd}`), files = stepFiles(cmd);
+    if (kind === 'search') { const w = searched(cmd); if (w) return `Searching for ${w}`; }
+    if (kind === 'git' && /^git grep\b/.test(cmd)) { const w = searched(cmd); if (w) return `Searching for ${w}`; }
+    if ((kind === 'read' || kind === 'edit') && files.length) return `${kind === 'read' ? 'Reading' : 'Editing'} ${listed(files)}`;
+    if (kind === 'test' || kind === 'check') return label;
+  }
+  return '';
+}
+
 // The panel row a step belongs to. Coarser than phase(). The agent flips between
 // reading and searching constantly, so a stage keeps its one row (advanceRows).
 // null means "no new row": the step joins the current one.
 export const STAGES = {
-  search: 'Searching the code', read: 'Reading files', edit: 'Editing files', verify: 'Running checks', review: 'Reviewing',
+  search: 'Searching the code', read: 'Reading files', edit: 'Editing files', verify: 'Running checks', review: 'Reviewing', wait: 'Waiting',
 };
 export function stage(step) {
   const t = String(step ?? '');
+  if (doing(t).startsWith('Waiting')) return { kind: 'wait', label: STAGES.wait };
   const { kind } = phase(t);
   // The wrap-up's subagents review and write; the others explore.
   if (kind === 'agent' && /^Delegating to fxa-(reviewer|writer)\b/.test(t)) return { kind: 'review', label: STAGES.review };

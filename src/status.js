@@ -13,7 +13,7 @@ export function foldRows(rows) {
 // One line per row, in one section with its own line breaks. The running row's name is bold.
 const lines = (rows) => ({ type: 'rich_text', elements: [{ type: 'rich_text_section', elements: rows.flatMap((r, i) => {
   const [, name, rest = ''] = r.match(/^(. .*?)( · .*)?$/s) ?? [null, r], end = i < rows.length - 1 ? '\n' : '';
-  return [{ type: 'text', text: name, ...(r.startsWith('›') ? { style: { bold: true } } : {}) }, ...(rest || end ? [{ type: 'text', text: rest + end }] : [])];
+  return [{ type: 'text', text: name, ...(r.startsWith('›') ? { style: { bold: true } } : r.startsWith('   ') ? { style: { italic: true } } : {}) }, ...(rest || end ? [{ type: 'text', text: rest + end }] : [])];
 }) }] });
 const panel = (title, sub, rows, block_id, folded) => ({ type: 'container', block_id: block_id.slice(0, 255), title: pt(title), ...(sub ? { subtitle: pt(sub) } : {}),
   is_collapsible: true, default_collapsed: folded, child_blocks: [lines(rows)] });
