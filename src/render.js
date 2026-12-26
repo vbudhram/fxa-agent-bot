@@ -579,6 +579,8 @@ export const desktopWhat = (team) => `${hasFxaStack(team) ? 'Firefox against the
 
 // A whole reply that only asks to pause ("stop.", "pause for now please") is !pause; "stop doing X" still steers.
 export const PAUSE_ASK = /^(?:please\s+)?(?:pause|stop|hold)(?:[\s,]+(?:for now|please))*[\s.!]*$/i;
+// More stop words, for a running turn only: they stop the step and keep the session. With no turn they are plain talk.
+export const HOLD_ASK = /^(?:please\s+)?(?:hold on|wait|stop that)(?:[\s,]+(?:for now|please))*[\s.!]*$/i;
 // "Did you mean": the closest command, when it is close.
 export function closestCommand(cmd) {
   const dist = (a, b) => {
@@ -757,6 +759,8 @@ export const prEvent = (prev, cur) => [
   prev && cur.state !== prev.state && ['MERGED', 'CLOSED'].includes(cur.state) ? `the PR is ${cur.state.toLowerCase()}` : '',
   prev && (cur.reviews ?? []).some((r) => r.state === 'APPROVED' && !(prev.reviews ?? []).some((p) => p.login === r.login && p.state === 'APPROVED')) ? 'a reviewer approved it' : '',
 ].filter(Boolean).join(', ');
+// A session that listens to untagged talk: a turn runs, a card or a question waits, or its last post is under 10 minutes old.
+export const attentive = (s, now) => Boolean(s && (s.status_ts || s.host_card || s.jira_card || s.buttons_msg?.question || now - (s.said_at ?? 0) < 10 * 60_000));
 // Where a due reminder goes, by the state of the thread's current session: a host note, a resume, or nowhere.
 export const reminderGoes = (state) => (['starting', 'active', 'wrapping'].includes(state) ? 'note' : state === 'paused' ? 'resume' : 'drop');
 export const laterMessage = (who, own, text) => `\n\nA later message in the thread, from ${who}:\n${own ? text : othersLines(text)}`;

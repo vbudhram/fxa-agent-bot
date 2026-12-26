@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fromAdmin, ADMIN, threadStarter, endWord, render, operatorProblem, operatorNext, summaryLine, closestCommand, logWord, shCmd, replayNote, watchUrl, threadLine, maskSecrets, maskUpload, slackArgs, toSomeoneElse, asideBlock, errorsToDm, appText, appLabel, lostChannel, tippedInThread, teamCard, fileRefs, distinctFiles, trimContext, slackLinks, threadFile, emptyTurn, EMPTY_FALLBACK, fromOther, othersLines, laterMessage, inRequest, reminderGoes, prEvent, rateLimitLine, mediaKind, mediaUpload, spokeSincePush, PAUSE_ASK, prBodyNote } from '../src/render.js';
+import { fromAdmin, ADMIN, threadStarter, endWord, render, operatorProblem, operatorNext, summaryLine, closestCommand, logWord, shCmd, replayNote, watchUrl, threadLine, maskSecrets, maskUpload, slackArgs, toSomeoneElse, asideBlock, errorsToDm, appText, appLabel, lostChannel, tippedInThread, teamCard, fileRefs, distinctFiles, trimContext, slackLinks, threadFile, emptyTurn, EMPTY_FALLBACK, fromOther, othersLines, laterMessage, inRequest, reminderGoes, prEvent, attentive, HOLD_ASK, rateLimitLine, mediaKind, mediaUpload, spokeSincePush, PAUSE_ASK, prBodyNote } from '../src/render.js';
 
 test('mediaKind: text files post as snippets up to 2 MB, media up to 50 MB, .har and others never', () => {
   for (const n of ['run.log', 'notes.txt', 'users.csv', 'result.json']) assert.equal(mediaKind(n, 10), 'text');
@@ -650,6 +650,12 @@ test('a later note keeps the owner\'s text and labels anyone else\'s on every li
   assert.equal(inRequest({ words: [{ ts: '1.2' }] }, '1.3'), false);
   assert.equal(inRequest({}, '1.2'), false);
   assert.deepEqual(['active', 'wrapping', 'paused', 'stopped', undefined].map(reminderGoes), ['note', 'note', 'resume', 'drop', 'drop']);
+  // Attentive: a turn runs, a card or a question waits, or the agent's last post is under 10 minutes old.
+  const t0 = 1_000_000_000;
+  assert.deepEqual([{ status_ts: '1.1' }, { host_card: {} }, { buttons_msg: { question: true } }, { said_at: t0 - 9 * 60_000 }, { said_at: t0 - 11 * 60_000 }, {}, null].map((x) => attentive(x, t0)),
+    [true, true, true, true, false, false, false]);
+  for (const t of ['hold on', 'Hold on!', 'wait', 'stop that', 'wait please']) assert.ok(HOLD_ASK.test(t), t);
+  for (const t of ['wait for CI then merge', 'hold on to the old name', 'stop that test from running', 'stop']) assert.ok(!HOLD_ASK.test(t), t);
   const was = { ci: 'running', state: 'OPEN', reviews: [{ login: 'a', state: 'COMMENTED' }] };
   assert.equal(prEvent(was, { ci: 'pass', state: 'MERGED', reviews: [{ login: 'a', state: 'APPROVED' }] }), 'CI passed, the PR is merged, a reviewer approved it');
   assert.equal(prEvent(was, { ...was }), '');

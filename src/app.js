@@ -22,7 +22,7 @@ import { parseStack, linkedWork, teamAlias, stackHelp, teamsFor, pickerRefusal, 
   shipRepos, afterShip, shipAsk, asksForPr, noShip, treeFor, namedRepos, PR_FIELDS, prCardFor, targetSwitch, otherOpen, targetsText } from './stack.js';
 import { asksForJira, JIRA_YES, draftCard, filedCard, changedCard, editModal, readEdit, filedSteer, hostWriteOf, hostCard, hostDone, hostFail } from './jira-draft.js';
 import { sessionTeam, parseGates, gateAllows, loadMembers, mayAct, maySteer, mayTap, mayConfirm, SHIP_ACTIONS, PR_ACTIONS, askedShip, askerPatch, shipHeld } from './access.js';
-import { defuse, watchUrl, threadLine, threadStarter, endWord, appText, appLabel, lostChannel, teamCard, trimContext, fromOther, fromAdmin, ADMIN, LINE_BREAK, laterMessage, inRequest, reminderGoes, prEvent, slackLinks, threadFile,
+import { defuse, watchUrl, threadLine, threadStarter, endWord, appText, appLabel, lostChannel, teamCard, trimContext, fromOther, fromAdmin, ADMIN, LINE_BREAK, laterMessage, inRequest, reminderGoes, prEvent, attentive, HOLD_ASK, slackLinks, threadFile,
   emptyTurn, EMPTY_RETRY, EMPTY_FALLBACK, sinceTurn } from './render.js';
 import * as cards from './cards.js';
 import { forBotFromOthers, tippedInThread, othersIn, isCopilot, copilotNote, copilotRound, ciRound, spokeSincePush, roundOutcome, reviewNudge, reviewRound, reviewNote, roundAsk, pauseAsk, lastBotSaid, readyNote, prBodyNote } from './render.js';
@@ -746,6 +746,9 @@ async function threadContext(client, event, { withBot = false, files, full, sinc
 // owner, and tells anyone else once, privately, why the bot does not answer them.
 const STEER_MODE = process.env.STEER || 'mention';
 const STEER_ANYONE = STEER_MODE !== 'owner';
+// ATTENTION=1: while a session listens (render.attentive), an untagged message from a person who may steer goes to the
+// agent, which may end its turn silent. Off: such a message waits as context, as before.
+const ATTENTION = process.env.ATTENTION === '1';
 const PR_REFUSAL = 'Only people that a team admin approved can open a PR or push from Slack. Ask one of them, or a team admin, to tap the button. You can still send instructions to the session.';
 let botUserId = null; // set at start; until then no message counts as one for someone else
 // Messages for someone else wait on the session (the last 10) until the agent's next turn.
@@ -815,11 +818,14 @@ async function onMessage({ message, client, replay = false }) {
   let text = strip(message.text);
   if (!text && !message.files?.length) return;
   // Only the owner's, and only while it runs: mid-turn it interrupts (!pause refuses then), else it pauses.
+  if (HOLD_ASK.test(text) && boss(s, message.user) && fresh(s.key)?.state === 'active' && fresh(s.key).status_ts) text = '!interrupt';
   if (PAUSE_ASK.test(text) && boss(s, message.user) && fresh(s.key)?.state === 'active') text = fresh(s.key).status_ts ? '!interrupt' : '!pause';
   if (text.startsWith('!')) { await bang(s, text, { user: message.user, channel: message.channel, thread_ts: message.thread_ts, ts: message.ts, replay }, client); return; }
   // A message to someone else (it tags a person, not the bot) gets no reply; the
   // agent sees it with the next message it does get.
-  if (toSomeoneElse(message.text, botUserId)) { CROWDED.add(`${s.channel}:${s.thread_ts}`); keepAside(s, message); return; }
+  const listens = ATTENTION && !String(message.text ?? '').includes(`<@${botUserId}`) && fresh(s.key)?.state === 'active' && !wrapping.has(s.key)
+    && attentive(fresh(s.key), Date.now()) && allowed(message.channel, message.user) && (boss(s, message.user) || (STEER_ANYONE && onTeam(s, message.user)));
+  if (!listens && toSomeoneElse(message.text, botUserId)) { CROWDED.add(`${s.channel}:${s.thread_ts}`); keepAside(s, message); return; }
   // A wrap-up starts at the Open PR tap (the wrapping set), before the next poll reads the state from the controller.
   let wrapUp = s.state === 'wrapping' || (s.state === 'active' && wrapping.has(s.key));
   // "Don't open PR" (or "stop") stops the wrap-up, from anyone allowed here, as !interrupt does. Any more words go on as a steer.
@@ -832,7 +838,7 @@ async function onMessage({ message, client, replay = false }) {
   }
   // Someone talking without tagging the bot, when it may be to a person: context for its next turn, not a turn.
   const crowd = untaggedOwner(message, s) && await crowded(client, s);
-  if (STEER_ANYONE && !forBotFromOthers(message, s, botUserId, STEER_MODE, crowd)) {
+  if (!listens && STEER_ANYONE && !forBotFromOthers(message, s, botUserId, STEER_MODE, crowd)) {
     keepAside(s, message);
     // No "tag me" tip for someone who may not use the bot here: a tag would only be refused.
     if (allowed(message.channel, message.user) && !tippedInThread(sessions.all(), s, message.user)) {
@@ -887,7 +893,8 @@ async function onMessage({ message, client, replay = false }) {
   const resumable = (['paused', 'stopped', 'failed'].includes(s.state) && !prDone) || prOpen;
   // A moved session takes nothing here (resumePaused says where it went), so no 👀 that never settles.
   // A wrap-up only keeps a message as context and never settles it, so it gets no 👀.
-  if (steers && ((LIVE.includes(s.state) && !wrapUp) || resumable) && !s.moved_to) seen(message.channel, message.ts);
+  // An untagged message that the agent only listens to gets no 👀: the agent may say nothing.
+  if (steers && !listens && ((LIVE.includes(s.state) && !wrapUp) || resumable) && !s.moved_to) seen(message.channel, message.ts);
   if (resumable && steers && !s.stop_failed) {
     addAck(s.key, message.ts);
     const t = text || 'See the attached files.';
@@ -948,7 +955,7 @@ async function onMessage({ message, client, replay = false }) {
     if (note === null) return;
     text = `${text || 'See the attached files.'}${note}`;
   }
-  await steerAndAck(s, voice(s, message.user, text), client, message.user, message.ts, message.text ?? '');
+  await steerAndAck(s, `${listens ? '(not tagged) ' : ''}${voice(s, message.user, text)}`, client, message.user, message.ts, message.text ?? '', listens);
 }
 app.message(onMessage);
 
@@ -1533,7 +1540,7 @@ setTimeout(prune, 60_000);
 // steer spends ~2 s over ssh starting the turn. A turn already running keeps
 // its own timeline, and startStatus leaves it alone.
 // own: the person's own message text, only from a message event (never a tap): the words the host may read.
-async function steerAndAck(s, text, client, userId, ts, own = '') {
+async function steerAndAck(s, text, client, userId, ts, own = '', hush = false) {
   // A bare "^" while a turn runs, with no new message above it, points at what that turn already
   // answers: it joins the turn's acks, and gets no second reply of its own.
   const cur0 = fresh(s.key);
@@ -1555,7 +1562,9 @@ async function steerAndAck(s, text, client, userId, ts, own = '') {
     addAck(s.key, ts); await resumePaused(ended, text, client, { words: own ? [{ user: userId, ts, text: own }] : [] }); return;
   }
   const busyBefore = Boolean(fresh(s.key)?.status_ts);
-  if (!busyBefore) await startStatus(s, 'Working').catch((e) => console.error('status', s.key, e.data?.error ?? e.message));
+  // A turn that an untagged message starts shows no status line: the agent may end it silent.
+  if (!busyBefore) sessions.patch(s.key, { hush: hush || null });
+  if (!busyBefore && !hush) await startStatus(s, 'Working').catch((e) => console.error('status', s.key, e.data?.error ?? e.message));
   try {
     // A tap or a file with no text has no words: the admin's role still goes with it.
     const out = await ctl.steer(s.key, text, userId ? await whoIs(client, userId) : null, wordsOf(s, userId, ts, own), mayConsent(s, userId));
@@ -1564,9 +1573,9 @@ async function steerAndAck(s, text, client, userId, ts, own = '') {
     addAck(s.key, ts, queued);
     // 👀 says it was seen, ⏳ that it waits for this step; settle clears both. No message.
     if (queued && boss(s, userId)) sessions.patch(s.key, { held: true }); // the turn that runs has not read it: its 'ship: pr' waits (askedShip)
-    if (queued && ts) await client.reactions.add({ channel: s.channel, timestamp: ts, name: 'hourglass_flowing_sand' }).catch(() => {});
+    if (queued && ts && !hush) await client.reactions.add({ channel: s.channel, timestamp: ts, name: 'hourglass_flowing_sand' }).catch(() => {});
     // The turn this started came after the last one's reply closed its status: open one.
-    else if (!fresh(s.key)?.status_ts) await startStatus(fresh(s.key), 'Working').catch((e) => console.error('status', s.key, e.data?.error ?? e.message));
+    else if (!fresh(s.key)?.status_ts && !fresh(s.key)?.hush) await startStatus(fresh(s.key), 'Working').catch((e) => console.error('status', s.key, e.data?.error ?? e.message));
   } catch (e) {
     addAck(s.key, ts);
     if (!userId) sessions.patch(s.key, { then_wrap: null }); // the bot's own round did not start: nothing to ship after
@@ -1684,6 +1693,7 @@ const finishTurn = (key, msg, ev) => serial(key, async function finishTurn() {
   // Measure only: how often replies break the STE rules the PR text is held to.
   if (ev?.text) ctl.ste(ev.text).then((p) => { if (p.length) console.log(`ste ${key}: ${p.length} | ${p.slice(0, 3).join(' | ')}`); });
   if (seenAt) console.log(`timing ${key}: reply posting ${Date.now() - seenAt} ms after the turn's result`);
+  sessions.patch(key, { said_at: Date.now(), hush: null });
   const s = fresh(key);
   settle(s);
   // The buttons and their hint line go together; they are what retireButtons removes.
@@ -1819,7 +1829,7 @@ const updateStatus = (key, state, activity) => serial(key, async function update
   const s = fresh(key);
   // A turn the bot did not start itself (a queued message, the first plan): open its status now.
   if (!s.status_ts && activity?.busy) {
-    if (activity.live) return; // a step that raced the reply; the turn is over
+    if (activity.live || s.hush) return; // a step that raced the reply (the turn is over), or a turn that may end silent
     await startStatusNow(s, VERB[state] ?? 'Working');
     return;
   }
@@ -1854,6 +1864,7 @@ async function updateStatusNow(s, state, activity) {
     // The headline, the rows and the state word: a change of any is news; the clock alone is not.
     const nl = msg.text.indexOf('\n'), box = `${state}\n${head ?? ''}\n${nl < 0 ? '' : msg.text.slice(nl + 1)}`, age = now - (s.edit_at ?? 0);
     const keep = { busy_since: since, last_act: doing, ...(rows ?? {}), ...ready };
+
     if (!s.status_ts) return { ...keep, status_ts: (await post(msg)).ts, status_text: msg.text, status_box: box, edit_at: Date.now() };
     // People replied below it: post it again at the bottom and delete the old one, so the live status stays in view.
     if (s.status_below && Date.now() - (s.moved_at ?? s.status_opened_at ?? 0) >= MOVE_MS) {
@@ -2626,6 +2637,8 @@ async function pollOne(key) {
       if (ev.type === 'pr' || ev.type === 'pushed') wrapping.delete(key);
       // A turn that ended with no message gets one automatic follow-up instead of a filler reply; a second empty turn
       // shows EMPTY_FALLBACK. Any turn with a message clears the mark, so a later empty turn gets its own follow-up.
+      // A silent turn: the agent chose not to answer talk between people. Nothing is posted, and no reaction stays.
+      if (ev.type === 'turn_end' && ev.silent) { sessions.patch(key, { hush: null }); if (i === endAt) await settle(fresh(key), null); continue; }
       if (emptyTurn(ev)) {
         const retried = fresh(key)?.empty_retry;
         sessions.patch(key, { empty_retry: retried ? null : true });

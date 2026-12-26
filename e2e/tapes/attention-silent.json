@@ -1,0 +1,5 @@
+{"sessions": [{"turns": [
+  {"steps": ["Reading packages/fxa-settings/src/index.tsx"], "diff": [], "end": {"status": "needs-input", "text": "Which input do you mean: the email field or the password field?"}},
+  {"steps": [], "diff": [], "end": {"status": "needs-input", "text": "", "silent": true}},
+  {"steps": [], "diff": [], "end": {"status": "needs-input", "text": "The email field it is. I start on it now."}}
+]}]}
