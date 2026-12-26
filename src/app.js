@@ -22,7 +22,7 @@ import { parseStack, linkedWork, teamAlias, stackHelp, teamsFor, pickerRefusal, 
   shipRepos, afterShip, shipAsk, asksForPr, noShip, treeFor, namedRepos, PR_FIELDS, prCardFor, targetSwitch, otherOpen, targetsText } from './stack.js';
 import { asksForJira, JIRA_YES, draftCard, filedCard, changedCard, editModal, readEdit, filedSteer, hostWriteOf, hostCard, hostDone, hostFail } from './jira-draft.js';
 import { sessionTeam, parseGates, gateAllows, loadMembers, mayAct, maySteer, mayTap, mayConfirm, SHIP_ACTIONS, PR_ACTIONS, askedShip, askerPatch, shipHeld } from './access.js';
-import { defuse, watchUrl, threadLine, threadStarter, endWord, appText, appLabel, lostChannel, teamCard, trimContext, fromOther, fromAdmin, ADMIN, LINE_BREAK, laterMessage, inRequest, slackLinks, threadFile,
+import { defuse, watchUrl, threadLine, threadStarter, endWord, appText, appLabel, lostChannel, teamCard, trimContext, fromOther, fromAdmin, ADMIN, LINE_BREAK, laterMessage, inRequest, reminderGoes, prEvent, slackLinks, threadFile,
   emptyTurn, EMPTY_RETRY, EMPTY_FALLBACK, sinceTurn } from './render.js';
 import * as cards from './cards.js';
 import { forBotFromOthers, tippedInThread, othersIn, isCopilot, copilotNote, copilotRound, ciRound, spokeSincePush, roundOutcome, reviewNudge, reviewRound, reviewNote, roundAsk, pauseAsk, lastBotSaid, readyNote, prBodyNote } from './render.js';
@@ -1483,8 +1483,16 @@ async function idleSweep() {
   try { await sweepOnce(); } finally { sweeping = false; }
 }
 async function sweepOnce() {
-  let paused = [], stopped = [];
-  try { ({ paused, stopped } = await ctl.idleSweep()); } catch (e) { console.error('idle-sweep', e.stderr || e.message); return; }
+  let paused = [], stopped = [], remind = [];
+  try { ({ paused, stopped, remind } = await ctl.idleSweep()); } catch (e) { console.error('idle-sweep', e.stderr || e.message); return; }
+  // A reminder that the agent set is due: it goes to the thread's current session, which a resume may have replaced.
+  for (const [key, id] of remind) {
+    const s = fresh(key), cur = s && (sessions.get(s.channel, s.thread_ts) ?? s), goes = reminderGoes(cur?.state);
+    try {
+      if (goes === 'note') await ctl.reminderFire(key, id, cur.key);
+      else { const text = (await ctl.reminderFire(key, id)).trim(); if (goes === 'resume' && text) await resumePaused(cur, text, app.client); }
+    } catch (e) { console.error('reminder', key, e.stderr || e.message); }
+  }
   // Paused a day with no reply: stopped, with no message. The pause already said a reply resumes it, and it still does.
   for (const key of stopped) if (fresh(key)?.state === 'paused') sessions.patch(key, { state: 'stopped' });
   for (const key of paused) {
@@ -2783,6 +2791,9 @@ async function followPrs() {
       const cur = settleMergeable(s.pr_seen, await ctl.prStatus(s.key, s.repo));
       if (!cur) continue;
       const ciPassAt = cur.ci !== 'pass' ? null : s.pr_seen?.ci === 'pass' ? s.ci_pass_at ?? Date.now() : Date.now();
+      // The agent hears of a change only when it set a reminder that names this PR: the controller checks.
+      const ev = prEvent(s.pr_seen, cur);
+      if (ev && cur.url) ctl.reminderPr(s.key, cur.url, ev).catch((e) => console.error('reminder pr', s.key, e.stderr || e.message));
       const nudge = reviewNudge(cur, ciPassAt, s.nudged_at, Date.now(), Boolean(fresh(s.key)?.buttons_msg?.question));
       // One message per event: an automatic round (autoRound) posts a CI failure with its
       // checks, and the stop above posts the merge or close. These mirror their conditions.

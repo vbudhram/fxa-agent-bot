@@ -204,8 +204,12 @@ export const prune = async () => (await run(['session', 'prune'], { timeout: 10 
 export const idleSweep = async () => {
   const lines = (await run(['session', 'idle-sweep'], { timeout: 10 * 60_000 })).split('\n');
   const keys = (word) => lines.filter((l) => l.startsWith(`${word} `)).map((l) => l.slice(word.length + 1).trim());
-  return { paused: keys('paused'), stopped: keys('stopped') };
+  return { paused: keys('paused'), stopped: keys('stopped'), remind: keys('remind').map((l) => l.split(' ')) };
 };
+// Take a due reminder off its session. With a session to send to, it becomes a host note there; with none, its text comes back.
+export const reminderFire = (key, id, to) => run(['session', 'reminder-fire', key, id, ...(to ? [to] : [])]);
+// A change on the session's PR: the controller fires the reminders that name that PR.
+export const reminderPr = (key, url, what) => run(['session', 'reminder-pr', key, url, what]);
 
 // Stream the running turn's steps. Its own process group, so stop() also ends
 // the ssh under it.
