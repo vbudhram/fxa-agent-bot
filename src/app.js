@@ -1496,7 +1496,7 @@ async function sweepOnce() {
   for (const [key, id] of remind) {
     const s = fresh(key), cur = s && (sessions.get(s.channel, s.thread_ts) ?? s), goes = reminderGoes(cur?.state);
     try {
-      if (goes === 'note') await ctl.reminderFire(key, id, cur.key);
+      if (goes === 'note') { await ctl.reminderFire(key, id, cur.key); pollOne(cur.key); } // the poll starts the turn now, not at the next idle poll
       else { const text = (await ctl.reminderFire(key, id)).trim(); if (goes === 'resume' && text) await resumePaused(cur, text, app.client); }
     } catch (e) { console.error('reminder', key, e.stderr || e.message); }
   }
