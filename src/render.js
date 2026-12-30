@@ -83,6 +83,11 @@ export function teamCard({ profile, label, read_only, repos: all = [], mcp = nul
   return { text: name, blocks: [md(`*${name}*`), { type: 'context', elements: [...repos.map((r) => ({ type: 'mrkdwn', text: line(r) })), ...tools] }] };
 }
 export { md, buttons, defuse };
+// A refused tap's line on a host action card, above the buttons: a later one replaces it, and an admin can still tap.
+export function refusedTap(blocks, text) {
+  const rest = blocks.filter((b) => b.block_id !== 'refused_tap'), at = rest.findIndex((b) => b.type === 'actions');
+  return rest.toSpliced(at < 0 ? rest.length : at, 0, { type: 'context', block_id: 'refused_tap', elements: [{ type: 'mrkdwn', text }] });
+}
 
 // Problems only the operator can fix, told plainly: a raw gcloud or auth error in
 // every thread helps nobody. Each has a kind, so a thread hears it once.

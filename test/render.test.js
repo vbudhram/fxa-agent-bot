@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fromAdmin, ADMIN, threadStarter, endWord, render, operatorProblem, operatorNext, summaryLine, closestCommand, logWord, shCmd, replayNote, watchUrl, threadLine, maskSecrets, maskUpload, slackArgs, toSomeoneElse, asideBlock, errorsToDm, appText, appLabel, lostChannel, tippedInThread, teamCard, fileRefs, distinctFiles, trimContext, slackLinks, threadFile, emptyTurn, EMPTY_FALLBACK, fromOther, othersLines, laterMessage, inRequest, reminderGoes, prEvent, attentive, HOLD_ASK, rateLimitLine, mediaKind, mediaUpload, spokeSincePush, PAUSE_ASK, prBodyNote } from '../src/render.js';
+import { fromAdmin, ADMIN, threadStarter, endWord, render, refusedTap, operatorProblem, operatorNext, summaryLine, closestCommand, logWord, shCmd, replayNote, watchUrl, threadLine, maskSecrets, maskUpload, slackArgs, toSomeoneElse, asideBlock, errorsToDm, appText, appLabel, lostChannel, tippedInThread, teamCard, fileRefs, distinctFiles, trimContext, slackLinks, threadFile, emptyTurn, EMPTY_FALLBACK, fromOther, othersLines, laterMessage, inRequest, reminderGoes, prEvent, attentive, HOLD_ASK, rateLimitLine, mediaKind, mediaUpload, spokeSincePush, PAUSE_ASK, prBodyNote } from '../src/render.js';
 
 test('mediaKind: text files post as snippets up to 2 MB, media up to 50 MB, .har and others never', () => {
   for (const n of ['run.log', 'notes.txt', 'users.csv', 'result.json']) assert.equal(mediaKind(n, 10), 'text');
@@ -904,6 +904,14 @@ test('the command of !sh is the text after it, as typed, with Slack code and lin
 test('a replayed ! command does not run, and the note says to send it again', () => {
   assert.match(replayNote('stop'), /did not run it.*`!stop`|`!stop`.*did not run it/);
   assert.match(replayNote('sh'), /Send it again/);
+});
+
+test('a refused tap shows on the host action card once, and the buttons stay for an admin', () => {
+  const card = render('agent-x', { type: 'confirm', nonce: 'a'.repeat(32), sha: 'b'.repeat(64), ask: 'comment x', target: 'mozilla/fxa#5', body: '', who: 'Bo' }).blocks;
+  const twice = refusedTap(refusedTap(card, 'first'), 'second');
+  assert.equal(twice.length, card.length + 1);
+  assert.equal(twice.at(-2).elements[0].text, 'second');
+  assert.deepEqual(twice.at(-1), card.at(-1));
 });
 
 test('a host action card shows the target and the literal body, and only Deny where the line may not show', () => {

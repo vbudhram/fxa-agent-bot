@@ -28,7 +28,7 @@ import * as cards from './cards.js';
 import { forBotFromOthers, tippedInThread, othersIn, isCopilot, copilotNote, copilotRound, ciRound, spokeSincePush, roundOutcome, reviewNudge, reviewRound, reviewNote, roundAsk, pauseAsk, lastBotSaid, readyNote, prBodyNote } from './render.js';
 import { randomBytes } from 'node:crypto';
 import { routineStart, routineSkip, routineEnd, routineEndLine, routineReportPlan, routineFoot, routineHint, routineLabel, fixStart, fixEnd, fixEndLine, fixSkip, invStart, invEnd, invEndLine, reviewStart } from './render.js';
-import { render, rateLimitLine, startCard, md, buttons, RUNTIMES, operatorProblem, diffStat, summaryLine, prChanges, settleMergeable, prEndedNote, ciNote, homeView, planLines, errorDigest, errorsToDm, HELP, closestCommand, helpFor, desktopWhat, logWord, shCmd, replayNote, toSomeoneElse, asideBlock, REBASE_PROMPT, operatorNext, fileRefs, distinctFiles, maskUpload, slackArgs, LOST_REPLY, mediaKind, mediaUpload, PAUSE_ASK } from './render.js';
+import { render, refusedTap, rateLimitLine, startCard, md, buttons, RUNTIMES, operatorProblem, diffStat, summaryLine, prChanges, settleMergeable, prEndedNote, ciNote, homeView, planLines, errorDigest, errorsToDm, HELP, closestCommand, helpFor, desktopWhat, logWord, shCmd, replayNote, toSomeoneElse, asideBlock, REBASE_PROMPT, operatorNext, fileRefs, distinctFiles, maskUpload, slackArgs, LOST_REPLY, mediaKind, mediaUpload, PAUSE_ASK } from './render.js';
 
 const { App } = bolt;
 installErrorLog(ctl.errorsPush);
@@ -2011,14 +2011,20 @@ app.action(/^confirm_(allow|deny)$/, async ({ ack, body, action, client }) => {
   const s = fresh(v?.key), u = body.user.id, allow = action.action_id === 'confirm_allow';
   if (!s || ofRoutine(s)) return;
   if (!mayConfirm(allow, s.owner, u, allowed(s.channel, u), adminOf(s, u))) {
-    if (allowed(s.channel, u)) working(s, body, allow ? 'Only a team admin can tap Allow on this card.' : `Only <@${s.owner}> or a team admin can do that.`);
+    if (!allowed(s.channel, u)) return;
+    const admins = teamPeople(sessionTeam(s, fresh)).admins.slice(0, 3).map((x) => `<@${x}>`).join(', ');
+    const why = allow ? `only a team admin can tap Allow on this card${admins ? ` (${admins})` : ''}` : `only <@${s.owner}> or a team admin can do that`;
+    working(s, body, `${why[0].toUpperCase()}${why.slice(1)}.`);
+    // On the card too: a private notice is easy to miss. Not while a tap runs: the old blocks would hide its result.
+    if (body.message?.blocks && !CONFIRMING.has(v.n)) await client.chat.update({ channel: body.channel.id, ts: body.message.ts, text: body.message.text,
+      blocks: refusedTap(body.message.blocks, `${allow ? 'Allow' : 'Deny'} tapped by <@${u}>, but nothing ran: ${why}.`) }).catch((e) => console.error('confirm', s.key, e.data?.error ?? e.message));
     return;
   }
   // An ask can run for minutes: a second tap meanwhile finds the card claimed, and its "expired" hid the first's result.
   if (CONFIRMING.has(v.n)) { working(s, body, 'Someone already tapped this card. The result shows on the card when it is done.'); return; }
   CONFIRMING.add(v.n);
   const m = body.message;
-  const card = (text) => m?.blocks && client.chat.update({ channel: body.channel.id, ts: m.ts, text: m.text, blocks: [...m.blocks.filter((b) => b.type !== 'actions'),
+  const card = (text) => m?.blocks && client.chat.update({ channel: body.channel.id, ts: m.ts, text: m.text, blocks: [...m.blocks.filter((b) => b.type !== 'actions' && b.block_id !== 'refused_tap'),
     { type: 'context', elements: [{ type: 'mrkdwn', text: `${allow ? 'Allow' : 'Deny'} tapped by <@${u}>: ${text}` }] }] })
     .catch((e) => console.error('confirm', s.key, e.data?.error ?? e.message));
   await card('running…');
